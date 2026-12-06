@@ -1,0 +1,74 @@
+<!doctype html>
+<html lang="sv">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#0f6b5c">
+  <title>Smart Fridge</title>
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="icon-192.png">
+  <link rel="apple-touch-icon" href="icon-192.png">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header>
+  <div class="top">
+    <div class="title"><h1>Kylen</h1><p id="summary"></p></div>
+    <input id="search" type="search" placeholder="Sök vara…" aria-label="Sök vara" autocomplete="off">
+    <button id="menu-btn" class="icon" type="button" aria-label="Meny">⋮</button>
+  </div>
+  <nav id="chips" aria-label="Filtrera på plats"></nav>
+</header>
+
+<div id="backup-banner" hidden>
+  <span>Datan finns bara på den här surfplattan. Spara en säkerhetskopia.</span>
+  <button id="banner-export" type="button">Spara kopia</button>
+</div>
+
+<main id="list"></main>
+<button id="add-btn" class="fab" type="button">+ Ny vara</button>
+
+<div id="toast" role="status" hidden>
+  <span id="toast-text"></span>
+  <button id="toast-undo" type="button">Ångra</button>
+</div>
+
+<dialog id="edit-dialog">
+  <form id="edit-form" novalidate>
+    <h2 id="edit-title">Ny vara</h2>
+    <label>Vara <input id="f-name" required maxlength="100" list="names" autocomplete="off"></label>
+    <div class="two">
+      <label>Antal <input id="f-qty" inputmode="decimal" maxlength="7" autocomplete="off"></label>
+      <label>Enhet <input id="f-unit" maxlength="20" list="units" autocomplete="off"></label>
+    </div>
+    <label>Plats <input id="f-zone" maxlength="50" list="zones" autocomplete="off"></label>
+    <label>Anteckning <input id="f-note" maxlength="200" autocomplete="off"></label>
+    <p id="edit-error" class="error" hidden></p>
+    <div class="buttons">
+      <button type="submit">Spara</button>
+      <button id="edit-cancel" type="button" class="secondary">Avbryt</button>
+      <button id="edit-delete" type="button" class="danger">Ta bort</button>
+    </div>
+  </form>
+</dialog>
+
+<dialog id="menu-dialog">
+  <h2>Meny</h2>
+  <div class="menu">
+    <button id="m-export" type="button">Spara säkerhetskopia (JSON)</button>
+    <button id="m-csv" type="button" class="secondary">Exportera till Excel (CSV)</button>
+    <button id="m-import" type="button" class="secondary">Importera från fil (JSON)</button>
+    <label class="check"><input id="m-wake" type="checkbox"> Håll skärmen tänd</label>
+    <p id="storage-info" class="muted"></p>
+    <p class="muted">Allt sparas lokalt på den här enheten och fungerar utan internet. Ta en säkerhetskopia ibland.</p>
+    <button id="menu-close" type="button">Stäng</button>
+  </div>
+</dialog>
+
+<input id="import-file" type="file" accept=".json,application/json" hidden>
+<datalist id="zones"></datalist>
+<datalist id="units"></datalist>
+<datalist id="names"></datalist>
+<script src="app.js"></script>
+</body>
+</html>

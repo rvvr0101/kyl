@@ -20,6 +20,7 @@
   <nav id="tabs" aria-label="Vy">
     <button type="button" class="tab on" data-tab="kylen">Kylen</button>
     <button type="button" class="tab" data-tab="recept">Recept</button>
+    <button type="button" class="tab" data-tab="vecka">Vecka</button>
     <button type="button" class="tab" data-tab="inkop">Inköpslista <span id="shop-count"></span></button>
   </nav>
   <nav id="chips" aria-label="Filtrera på plats"></nav>
@@ -74,6 +75,20 @@
   </form>
 </dialog>
 
+<dialog id="plan-dialog">
+  <form id="plan-form" novalidate>
+    <h2>Planera måltid</h2>
+    <label>Dag <input id="p-date" type="date" required></label>
+    <label>Recept <select id="p-recipe"></select></label>
+    <label>Eller skriv en egen måltid <input id="p-text" maxlength="100" autocomplete="off" placeholder="till exempel Rester eller Restaurang"></label>
+    <p id="plan-error" class="error" hidden></p>
+    <div class="buttons">
+      <button type="submit">Lägg till</button>
+      <button id="plan-cancel" type="button" class="secondary">Avbryt</button>
+    </div>
+  </form>
+</dialog>
+
 <dialog id="link-dialog">
   <h2 id="link-title"></h2>
   <p class="muted">Välj vilka varor i kylen som motsvarar ingrediensen. Valet sparas.</p>
@@ -119,6 +134,7 @@
 <datalist id="names"></datalist>
 <script src="firebase-config.js"></script>
 <script src="cloud.js"></script>
+<script src="logic.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

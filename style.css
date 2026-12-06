@@ -99,3 +99,22 @@ button.small { min-height: 40px; padding: 6px 12px; font-size: .9rem; }
 #menu-btn { margin-left: auto; }
 #sync { margin-left: 6px; }
 #login-dialog label { margin-bottom: 14px; }
+
+.chipbar { display: flex; gap: 8px; overflow-x: auto; padding: 10px 0 4px; scrollbar-width: none; }
+label select { display: block; width: 100%; margin-top: 4px; font: inherit; font-size: 1.1rem; padding: 12px; border-radius: 10px;
+  border: 1px solid var(--line); background: var(--bg); color: var(--text); }
+.quick-add { display: flex; gap: 8px; margin: 12px 0 4px; }
+.quick-add input { flex: 1; min-width: 0; font: inherit; padding: 12px 14px; border-radius: 12px; border: 1px solid var(--line); background: var(--card); color: var(--text); }
+.shop-line { display: flex; gap: 8px; align-items: stretch; }
+.shop-line .shop-row { flex: 1; width: auto; }
+.shop-line > .secondary { width: 52px; padding: 0; }
+.week-nav { display: flex; gap: 10px; align-items: center; justify-content: center; margin: 12px 0; }
+.week-nav strong { min-width: 0; text-align: center; }
+.week-nav > .secondary:not(.small) { width: 52px; padding: 0; font-size: 1.5rem; }
+.week { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 10px; align-items: start; }
+.day { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 10px 12px; display: grid; gap: 8px; }
+.day.today { border: 2px solid var(--accent); }
+.day h3 { margin: 0; font-size: 1rem; text-transform: capitalize; }
+.meal { display: flex; align-items: center; gap: 8px; }
+.meal .secondary { width: 44px; min-height: 44px; padding: 0; }
+.meal small.ok { color: var(--accent); font-weight: 600; }

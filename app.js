@@ -30,6 +30,11 @@ let undoAction = null;
 let toastTimer = 0;
 let wakeLock = null;
 let wantWake = false;
+let meals = [];            // planerade måltider: { date: "ÅÅÅÅ-MM-DD", recipeId?, name }
+let shopping = [];         // egna varor på inköpslistan: { name, amount, done }
+let shoppingDraft = "";    // text som skrivs i fältet "Lägg till vara" (överlever omritning)
+let weekAnchor = new Date();
+let recipeView = "alla";   // alla | nu | nara
 const CLOUD_CONFIG = window.FRIDGE_FIREBASE || {};
 const cloudEnabled = Boolean(CLOUD_CONFIG.apiKey && CLOUD_CONFIG.projectId);
 const SHARED_KEYS = new Set(["links", "selected", "checked"]);
@@ -43,11 +48,9 @@ function el(tag, props = {}, ...children) {
   return node;
 }
 
-const numberFormat = new Intl.NumberFormat("sv-SE", { maximumFractionDigits: 2 });
-const fmt = (value) => numberFormat.format(value);
+const { fmt, keyOf, parseAmount, combineAmounts } = Logic; // se logic.js
 const today = () => new Date().toLocaleDateString("sv-SE");
 const collator = new Intl.Collator("sv", { numeric: true });
-const keyOf = (text) => String(text).trim().replace(/\s+/g, " ").toLocaleLowerCase("sv");
 
 // ---------- Databas (IndexedDB, ligger på surfplattan) ----------
 function request(req) {
@@ -67,12 +70,14 @@ function done(tx) {
 
 function openDb() {
   return new Promise((resolve, reject) => {
-    const open = indexedDB.open("smart-fridge-tablet", 2);
+    const open = indexedDB.open("smart-fridge-tablet", 3);
     open.onupgradeneeded = () => {
       const d = open.result;
       if (!d.objectStoreNames.contains("items")) d.createObjectStore("items", { keyPath: "id", autoIncrement: true });
       if (!d.objectStoreNames.contains("meta")) d.createObjectStore("meta");
       if (!d.objectStoreNames.contains("recipes")) d.createObjectStore("recipes", { keyPath: "id", autoIncrement: true });
+      if (!d.objectStoreNames.contains("meals")) d.createObjectStore("meals", { keyPath: "id", autoIncrement: true });
+      if (!d.objectStoreNames.contains("shopping")) d.createObjectStore("shopping", { keyPath: "id", autoIncrement: true });
     };
     open.onsuccess = () => resolve(open.result);
     open.onerror = () => reject(open.error);
@@ -113,6 +118,8 @@ async function reloadLocal() {
   if (cloud) return;
   items = await getAll("items");
   recipes = await getAll("recipes");
+  meals = await getAll("meals");
+  shopping = await getAll("shopping");
 }
 
 const metaGet = (key) => request(db.transaction("meta").objectStore("meta").get(key));
@@ -198,60 +205,8 @@ $("toast-undo").onclick = async () => {
 };
 
 // ---------- Receptjämförelse ----------
-function stem(word) {
-  if (word.length > 5) {
-    for (const end of ["erna", "arna", "orna", "er", "ar", "or"]) {
-      if (word.endsWith(end)) return word.slice(0, -end.length);
-    }
-  }
-  return word;
-}
-
-function tokens(text) {
-  return String(text).toLocaleLowerCase("sv").replace(/\([^)]*\)/g, " ")
-    .replace(/[^\p{L}\p{N}]+/gu, " ").trim().split(" ").filter(Boolean).map(stem);
-}
-
-// Försiktig automatisk koppling: ingrediensen och varan måste bestå av exakt samma ord.
-// Det är hellre "Saknas" än ett felaktigt "Finns" (en matlåda med köttfärs är inte köttfärs),
-// så resten kopplar du själv en gång med "Koppla".
-const signature = (text) => [...new Set(tokens(text))].sort().join(" ");
-
-function autoMatch(name) {
-  const want = signature(name);
-  if (!want) return [];
-  return [...new Set(items.filter((item) => signature(item.name) === want).map((item) => keyOf(item.name)))];
-}
-
-function matchedNames(ingredient) {
-  const link = links[keyOf(ingredient.name)];
-  return link && link.names ? link.names : (link && link.always ? [] : autoMatch(ingredient.name));
-}
-
-function resolve(ingredient) {
-  const link = links[keyOf(ingredient.name)];
-  if (link && link.always) return { state: "alltid", label: "" };
-  const names = new Set(matchedNames(ingredient));
-  const matched = items.filter((item) => names.has(keyOf(item.name)));
-  if (!matched.length) return { state: "saknas", label: "" };
-  const label = [...new Set(matched.map((item) => `${item.name} (${item.zone})`))].slice(0, 3).join(", ");
-  return { state: matched.some((item) => item.qty > 0) ? "finns" : "slut", label };
-}
-
-function parseAmount(text) {
-  const match = /^(ca\.?\s*)?(\d+(?:[.,]\d+)?)\s*(.*)$/i.exec(String(text).trim());
-  return match ? { approx: Boolean(match[1]), n: Number(match[2].replace(",", ".")), unit: match[3].trim() } : null;
-}
-
-function combineAmounts(list) {
-  const amounts = list.filter(Boolean);
-  const parsed = amounts.map(parseAmount);
-  if (parsed.length && parsed.every(Boolean) && parsed.every((p) => p.unit.toLowerCase() === parsed[0].unit.toLowerCase())) {
-    const sum = parsed.reduce((total, p) => total + p.n, 0);
-    return `${parsed.some((p) => p.approx) ? "ca " : ""}${fmt(sum)}${parsed[0].unit ? " " + parsed[0].unit : ""}`;
-  }
-  return [...new Set(amounts)].join(" + ");
-}
+const matchedNames = (ingredient) => Logic.matchedNames(ingredient, items, links);
+const resolve = (ingredient) => Logic.resolve(ingredient, items, links);
 
 const recipeLabel = (recipe) => (/^(#\d+)\s*:/.exec(recipe.name) || [])[1] || recipe.name;
 const sortedRecipes = () => [...recipes].sort((a, b) => collator.compare(a.name, b.name));
@@ -311,7 +266,15 @@ function row(item) {
   const info = el("button", { type: "button", className: "info", onclick: () => openEdit(item) },
     el("span", { className: "name", textContent: item.name }),
     el("span", { className: "sub", textContent: item.note }));
-  return el("div", { className: "row" + (item.qty === 0 ? " empty" : "") }, info, minus, qty, plus);
+  const parts = [info];
+  if (item.qty === 0) {
+    const listed = shopping.some((s) => !s.done && keyOf(s.name) === keyOf(item.name));
+    const cart = el("button", { type: "button", className: "secondary small", textContent: listed ? "🛒 ✓" : "🛒",
+      disabled: listed, onclick: () => addShopping(item.name) });
+    cart.setAttribute("aria-label", listed ? `${item.name} ligger på inköpslistan` : `Lägg ${item.name} på inköpslistan`);
+    parts.push(cart);
+  }
+  return el("div", { className: "row" + (item.qty === 0 ? " empty" : "") }, ...parts, minus, qty, plus);
 }
 
 function renderFridge() {
@@ -391,51 +354,147 @@ function recipeCard(recipe) {
   if (open) {
     card.append(el("div", { className: "ingredients" }, ...recipe.ingredients.map(ingredientRow)),
       el("div", { className: "buttons pad" },
+        el("button", { type: "button", textContent: "Planera", onclick: () => openPlan(recipe) }),
         el("button", { type: "button", className: "secondary", textContent: "Ändra recept", onclick: () => openRecipe(recipe) })));
   }
   return card;
 }
 
 function renderRecipes() {
-  const list = sortedRecipes();
   $("summary").textContent = "";
   const parts = [];
-  if (!list.length) {
+  const all = sortedRecipes();
+  if (!all.length) {
     parts.push(el("div", { className: "empty-state" },
       el("p", { textContent: "Inga recept än." }),
       el("div", { className: "buttons" },
         el("button", { type: "button", textContent: "Importera från fil", onclick: () => $("import-file").click() }),
         el("button", { type: "button", className: "secondary", textContent: "Nytt recept", onclick: () => openRecipe(null) }))));
-  } else {
+    $("list").replaceChildren(...parts);
+    return;
+  }
+  // "Vad kan jag laga nu?": recept sorterade efter hur lite som saknas.
+  const ranked = all.map((recipe) => ({ recipe, ...Logic.recipeReadiness(recipe, items, links) }));
+  const ready = ranked.filter((r) => r.missing === 0);
+  const near = ranked.filter((r) => r.missing >= 1 && r.missing <= 2);
+  const views = [["alla", `Alla (${all.length})`], ["nu", `Kan lagas nu (${ready.length})`], ["nara", `Saknar 1–2 (${near.length})`]];
+  parts.push(el("nav", { className: "chipbar" }, ...views.map(([key, label]) => {
+    const chip = el("button", { type: "button", className: "chip" + (key === recipeView ? " on" : ""), textContent: label,
+      onclick: () => { recipeView = key; render(); } });
+    chip.setAttribute("aria-pressed", String(key === recipeView));
+    return chip;
+  })));
+
+  let shown = ranked;
+  if (recipeView === "nu") shown = ready;
+  else if (recipeView === "nara") shown = [...near].sort((x, y) => x.missing - y.missing || collator.compare(x.recipe.name, y.recipe.name));
+  if (recipeView === "alla") {
     parts.push(el("p", { className: "muted hint", textContent:
       "Jämförelsen visar om varan finns i kylen, inte hur mycket. Välj recept för att få en inköpslista." }));
-    if (selected.size) {
-      const { total } = shoppingList();
-      parts.push(el("div", { className: "selection" },
-        el("span", { textContent: `${selected.size} valda · ${total ? `${total} att köpa` : "allt finns hemma"}` }),
-        el("div", { className: "buttons" },
-          el("button", { type: "button", textContent: "Visa inköpslista", onclick: () => { tab = "inkop"; render(); } }),
-          el("button", { type: "button", className: "secondary", textContent: "Rensa val", onclick: clearSelection }))));
-    }
-    parts.push(el("div", { className: "recipes" }, ...list.map(recipeCard)));
   }
+  if (selected.size) {
+    const { total } = shoppingList();
+    parts.push(el("div", { className: "selection" },
+      el("span", { textContent: `${selected.size} valda · ${total ? `${total} att köpa` : "allt finns hemma"}` }),
+      el("div", { className: "buttons" },
+        el("button", { type: "button", textContent: "Visa inköpslista", onclick: () => { tab = "inkop"; render(); } }),
+        el("button", { type: "button", className: "secondary", textContent: "Rensa val", onclick: clearSelection }))));
+  }
+  if (!shown.length) {
+    parts.push(el("p", { className: "empty-state", textContent: recipeView === "nu"
+      ? "Inget recept kan lagas med det som finns just nu. Titta under Saknar 1–2."
+      : "Inga recept saknar bara en eller två ingredienser." }));
+  }
+  parts.push(el("div", { className: "recipes" }, ...shown.map((r) => recipeCard(r.recipe))));
   $("list").replaceChildren(...parts);
+}
+
+// ---------- Egna varor på inköpslistan ----------
+function shoppingForm() {
+  const input = el("input", { type: "text", maxLength: 100, autocomplete: "off", value: shoppingDraft,
+    placeholder: "Lägg till vara (valfritt: Vara | mängd)" });
+  input.setAttribute("aria-label", "Ny vara på inköpslistan");
+  input.oninput = () => { shoppingDraft = input.value; };
+  return el("form", { className: "quick-add", onsubmit: async (event) => {
+    event.preventDefault();
+    const [name, amount] = input.value.split("|");
+    shoppingDraft = "";
+    input.value = "";
+    await addShopping(name, amount || "");
+  } }, input, el("button", { type: "submit", textContent: "Lägg till" }));
+}
+
+async function putShopping(entry) {
+  try {
+    entry.id = await dbPut("shopping", entry);
+  } catch (error) {
+    toast(`Kunde inte spara: ${error.message}`);
+    await reloadLocal();
+    render();
+  }
+}
+
+async function addShopping(name, amount = "") {
+  const clean = String(name).trim().replace(/\s+/g, " ").slice(0, 100);
+  if (!clean) return;
+  if (shopping.some((s) => !s.done && keyOf(s.name) === keyOf(clean))) return toast(`${clean} ligger redan på listan.`);
+  const entry = { name: clean, amount: String(amount).trim().slice(0, 40), done: false, addedAt: Date.now() };
+  shopping.push(entry);
+  render();
+  await putShopping(entry);
+  toast(`Lade ${clean} på inköpslistan.`, () => removeShopping(entry, false));
+}
+
+async function toggleShopping(entry) {
+  entry.done = !entry.done;
+  render();
+  await putShopping(entry);
+}
+
+async function removeShopping(entry, withUndo = true) {
+  shopping = shopping.filter((other) => other.id !== entry.id);
+  render();
+  try {
+    await dbDelete("shopping", entry.id);
+  } catch (error) {
+    toast(`Kunde inte ta bort: ${error.message}`);
+    await reloadLocal();
+    render();
+    return;
+  }
+  if (withUndo) toast(`Tog bort ${entry.name}`, () => { const back = { ...entry }; shopping.push(back); render(); return putShopping(back); });
+}
+
+function shoppingRow(entry) {
+  const rowButton = el("button", { type: "button", className: "shop-row" + (entry.done ? " done" : ""),
+    onclick: () => toggleShopping(entry) },
+    el("span", { className: "box", textContent: entry.done ? "☑" : "☐" }),
+    el("span", { className: "ing-name" }, el("span", { textContent: entry.name }),
+      el("small", { textContent: entry.amount })));
+  rowButton.setAttribute("aria-pressed", String(entry.done));
+  const remove = el("button", { type: "button", className: "secondary", textContent: "✕", onclick: () => removeShopping(entry) });
+  remove.setAttribute("aria-label", `Ta bort ${entry.name}`);
+  return el("div", { className: "shop-line" }, rowButton, remove);
 }
 
 function renderShopping() {
   $("summary").textContent = "";
-  const parts = [];
-  if (!selected.size) {
-    parts.push(el("div", { className: "empty-state" },
-      el("p", { textContent: "Välj ett eller flera recept så skapas inköpslistan här." }),
-      el("div", { className: "buttons" },
-        el("button", { type: "button", textContent: "Till recepten", onclick: () => { tab = "recept"; render(); } }))));
-  } else {
-    const { groups, total, have } = shoppingList();
+  const refocus = Boolean(document.activeElement && document.activeElement.closest && document.activeElement.closest(".quick-add"));
+  const parts = [shoppingForm()];
+  if (shopping.length) {
+    const sorted = [...shopping].sort((x, y) => Number(x.done) - Number(y.done) || (x.addedAt || 0) - (y.addedAt || 0));
+    parts.push(el("section", { className: "group" }, el("h2", { textContent: "Egna varor" }),
+      el("div", { className: "shop" }, ...sorted.map(shoppingRow))));
+  }
+  let total = 0;
+  let have = [];
+  if (selected.size) {
+    const list = shoppingList();
+    total = list.total;
+    have = list.have;
     const names = sortedRecipes().filter((r) => selected.has(r.id)).map(recipeLabel).join(", ");
     parts.push(el("p", { className: "muted hint", textContent: `Recept: ${names}` }));
-    if (!total) parts.push(el("p", { className: "empty-state", textContent: "Allt som behövs finns i kylen." }));
-    for (const group of groups) {
+    for (const group of list.groups) {
       parts.push(el("section", { className: "group" }, el("h2", { textContent: group.category }),
         el("div", { className: "shop" }, ...group.rows.map((entry) => {
           const on = checked.has(entry.key);
@@ -450,31 +509,165 @@ function renderShopping() {
           return rowButton;
         }))));
     }
-    if (total) {
-      parts.push(el("div", { className: "buttons pad" },
-        el("button", { type: "button", textContent: "Dela / kopiera listan", onclick: shareList }),
-        el("button", { type: "button", className: "secondary", textContent: "Lägg avbockade i kylen", onclick: stockChecked })));
-    }
-    if (have.length) {
-      parts.push(el("details", { className: "have" }, el("summary", { textContent: `Redan hemma (${have.length})` }),
-        el("p", { className: "muted", textContent: have.join(", ") })));
-    }
+    if (!total) parts.push(el("p", { className: "empty-state", textContent: "Allt som behövs till recepten finns i kylen." }));
+  }
+  if (!selected.size && !shopping.length) {
+    parts.push(el("div", { className: "empty-state" },
+      el("p", { textContent: "Skriv en vara ovan, eller välj recept så samlas det som saknas här." }),
+      el("div", { className: "buttons" },
+        el("button", { type: "button", className: "secondary", textContent: "Till recepten", onclick: () => { tab = "recept"; render(); } }))));
+  }
+  if (total || shopping.length) {
+    parts.push(el("div", { className: "buttons pad" },
+      el("button", { type: "button", textContent: "Dela / kopiera listan", onclick: shareList }),
+      el("button", { type: "button", className: "secondary", textContent: "Lägg avbockade i kylen", onclick: stockChecked })));
+  }
+  if (have.length) {
+    parts.push(el("details", { className: "have" }, el("summary", { textContent: `Redan hemma (${have.length})` }),
+      el("p", { className: "muted", textContent: have.join(", ") })));
   }
   $("list").replaceChildren(...parts);
+  if (refocus) {
+    const field = document.querySelector(".quick-add input");
+    if (field) { field.focus(); field.setSelectionRange(field.value.length, field.value.length); }
+  }
 }
+
+// ---------- Veckoplanering ----------
+const dayFormat = new Intl.DateTimeFormat("sv-SE", { weekday: "long", day: "numeric", month: "short" });
+const shortDay = new Intl.DateTimeFormat("sv-SE", { day: "numeric", month: "short" });
+
+function mealRecipe(meal) {
+  return meal.recipeId === undefined ? null : recipes.find((r) => String(r.id) === String(meal.recipeId)) || null;
+}
+
+async function putMeal(meal) {
+  try {
+    meal.id = await dbPut("meals", meal);
+  } catch (error) {
+    toast(`Kunde inte spara: ${error.message}`);
+    await reloadLocal();
+    render();
+  }
+}
+
+async function removeMeal(meal) {
+  meals = meals.filter((other) => other.id !== meal.id);
+  render();
+  try {
+    await dbDelete("meals", meal.id);
+  } catch (error) {
+    toast(`Kunde inte ta bort: ${error.message}`);
+    await reloadLocal();
+    render();
+    return;
+  }
+  toast(`Tog bort ${meal.name}`, () => { const back = { ...meal }; meals.push(back); render(); return putMeal(back); });
+}
+
+function shiftWeek(days) {
+  weekAnchor = Logic.addDays(weekAnchor, days);
+  render();
+}
+
+// Lägger veckans kommande recept bland de valda recepten, så att inköpslistan samlar det som saknas.
+function addWeekToShopping(days) {
+  const todayIso = Logic.isoDate(new Date());
+  const ids = new Set(meals.filter((m) => days.includes(m.date) && m.date >= todayIso && mealRecipe(m)).map((m) => mealRecipe(m).id));
+  if (!ids.size) return toast("Inga kommande recept planerade den här veckan.");
+  ids.forEach((id) => selected.add(id));
+  saveSelected();
+  pruneChecked();
+  tab = "inkop";
+  render();
+  window.scrollTo(0, 0);
+  toast(`Lade ${ids.size} recept på inköpslistan.`);
+}
+
+function dayCard(iso, todayIso) {
+  const date = Logic.parseIso(iso);
+  const dayMeals = meals.filter((m) => m.date === iso).sort((x, y) => (x.addedAt || 0) - (y.addedAt || 0));
+  const rows = dayMeals.map((meal) => {
+    const recipe = mealRecipe(meal);
+    const ready = recipe ? Logic.recipeReadiness(recipe, items, links) : null;
+    const remove = el("button", { type: "button", className: "secondary", textContent: "✕", onclick: () => removeMeal(meal) });
+    remove.setAttribute("aria-label", `Ta bort ${meal.name} från ${iso}`);
+    return el("div", { className: "meal" },
+      el("span", { className: "ing-name" },
+        el("span", { textContent: recipe ? recipe.name : meal.name }),
+        ready ? el("small", { className: ready.missing ? "" : "ok", textContent: ready.missing ? `Saknar ${ready.missing} av ${ready.total}` : "Allt finns" }) : ""),
+      remove);
+  });
+  const add = el("button", { type: "button", className: "secondary small", textContent: "+ Lägg till", onclick: () => openPlan(null, iso) });
+  return el("section", { className: "day" + (iso === todayIso ? " today" : "") },
+    el("h3", { textContent: dayFormat.format(date) }), ...rows, add);
+}
+
+function renderWeek() {
+  $("summary").textContent = "";
+  const days = Logic.weekDays(weekAnchor);
+  const first = Logic.parseIso(days[0]);
+  const last = Logic.parseIso(days[6]);
+  const todayIso = Logic.isoDate(new Date());
+  const prev = el("button", { type: "button", className: "secondary", textContent: "‹", onclick: () => shiftWeek(-7) });
+  prev.setAttribute("aria-label", "Förra veckan");
+  const next = el("button", { type: "button", className: "secondary", textContent: "›", onclick: () => shiftWeek(7) });
+  next.setAttribute("aria-label", "Nästa vecka");
+  const nav = el("div", { className: "week-nav" }, prev,
+    el("strong", { textContent: `Vecka ${Logic.isoWeek(first)} · ${shortDay.format(first)}–${shortDay.format(last)}` }), next,
+    el("button", { type: "button", className: "secondary small", textContent: "Idag", onclick: () => { weekAnchor = new Date(); render(); } }));
+  $("list").replaceChildren(nav,
+    el("div", { className: "week" }, ...days.map((iso) => dayCard(iso, todayIso))),
+    el("div", { className: "buttons pad" },
+      el("button", { type: "button", textContent: "Lägg veckans recept på inköpslistan", onclick: () => addWeekToShopping(days) })));
+}
+
+// ---------- Planera måltid ----------
+function openPlan(recipe, dateIso) {
+  const date = dateIso || Logic.isoDate(Logic.parseIso(Logic.weekDays(weekAnchor).includes(Logic.isoDate(new Date())) ? Logic.isoDate(new Date()) : Logic.weekDays(weekAnchor)[0]));
+  $("p-date").value = date;
+  $("p-text").value = "";
+  $("plan-error").hidden = true;
+  $("p-recipe").replaceChildren(el("option", { value: "", textContent: "– Välj recept –" }),
+    ...sortedRecipes().map((r) => el("option", { value: String(r.id),
+      textContent: `${Logic.recipeReadiness(r, items, links).missing === 0 ? "✅ " : ""}${r.name}` })));
+  $("p-recipe").value = recipe ? String(recipe.id) : "";
+  $("plan-dialog").showModal();
+}
+
+$("plan-form").onsubmit = async (event) => {
+  event.preventDefault();
+  const date = $("p-date").value;
+  const recipe = recipes.find((r) => String(r.id) === $("p-recipe").value);
+  const free = $("p-text").value.trim().replace(/\s+/g, " ").slice(0, 100);
+  const fail = (message) => { $("plan-error").textContent = message; $("plan-error").hidden = false; };
+  if (!date) return fail("Välj en dag.");
+  if (!recipe && !free) return fail("Välj ett recept eller skriv en egen måltid.");
+  const meal = { date, name: recipe ? recipe.name : free, addedAt: Date.now() };
+  if (recipe) meal.recipeId = recipe.id;
+  $("plan-dialog").close();
+  meals.push(meal);
+  weekAnchor = Logic.parseIso(date);
+  render();
+  await putMeal(meal);
+  toast(`Planerade ${meal.name} ${dayFormat.format(Logic.parseIso(date))}.`, () => removeMeal(meal));
+};
+$("plan-cancel").onclick = () => $("plan-dialog").close();
 
 function render() {
   document.querySelectorAll(".tab").forEach((button) => button.classList.toggle("on", button.dataset.tab === tab));
   $("search").hidden = tab !== "kylen";
   $("chips").hidden = tab !== "kylen";
-  $("page-title").textContent = { kylen: "Kylen", recept: "Recept", inkop: "Inköpslista" }[tab];
+  $("page-title").textContent = { kylen: "Kylen", recept: "Recept", vecka: "Veckomeny", inkop: "Inköpslista" }[tab];
   $("add-btn").hidden = tab === "inkop";
-  $("add-btn").textContent = tab === "recept" ? "+ Nytt recept" : "+ Ny vara";
+  $("add-btn").textContent = { recept: "+ Nytt recept", vecka: "+ Planera måltid" }[tab] || "+ Ny vara";
   if (tab === "kylen") renderFridge();
   else if (tab === "recept") renderRecipes();
+  else if (tab === "vecka") renderWeek();
   else renderShopping();
   const { groups } = shoppingList();
-  const open = groups.reduce((sum, g) => sum + g.rows.filter((r) => !checked.has(r.key)).length, 0);
+  const open = groups.reduce((sum, g) => sum + g.rows.filter((r) => !checked.has(r.key)).length, 0)
+    + shopping.filter((s) => !s.done).length;
   $("shop-count").textContent = open ? `(${open})` : "";
   fillDatalists();
 }
@@ -515,9 +708,11 @@ function toggleChecked(key) {
 // Efter inköp: lägg de avbockade varorna i kylen. Då räknas de som hemma och försvinner från listan.
 async function stockChecked() {
   const rows = shoppingList().groups.flatMap((g) => g.rows).filter((r) => checked.has(r.key));
-  if (!rows.length) return toast("Bocka av det du har köpt först.");
+  const bought = shopping.filter((s) => s.done);
+  if (!rows.length && !bought.length) return toast("Bocka av det du har köpt först.");
   const created = [];
   const changed = [];
+  const removedOwn = [];
   for (const entry of rows) {
     const amount = parseAmount(entry.amount);
     const countLike = Boolean(amount) && !amount.approx && COUNT_UNITS.includes(amount.unit.toLowerCase());
@@ -537,22 +732,43 @@ async function stockChecked() {
       created.push(item);
     }
   }
+  // Egna varor: ökar en vara med samma namn, annars skapas en ny (1 st, plats Övrigt).
+  for (const entry of bought) {
+    const existing = items.find((item) => keyOf(item.name) === keyOf(entry.name));
+    if (existing) {
+      changed.push({ ...existing });
+      existing.qty = Math.round((existing.qty + 1) * 100) / 100;
+      await persist(existing);
+    } else {
+      const item = { name: entry.name, qty: 1, unit: "st", zone: "Övrigt", note: entry.amount };
+      items.push(item);
+      await persist(item);
+      created.push(item);
+    }
+    removedOwn.push({ ...entry });
+    await removeShopping(entry, false);
+  }
   rows.forEach((entry) => checked.delete(entry.key));
   saveChecked();
   render();
-  toast(`Lade ${rows.length} varor i kylen.`, async () => {
+  toast(`Lade ${rows.length + bought.length} varor i kylen.`, async () => {
     for (const item of created) await removeItem(item, false);
     for (const before of changed) await restore(before);
+    for (const entry of removedOwn) { shopping.push(entry); await putShopping(entry); }
+    render();
   });
 }
 
 async function shareList() {
   const lines = ["Inköpslista"];
+  const own = shopping.filter((s) => !s.done);
+  if (own.length) lines.push("", "Egna varor", ...own.map((s) => `- ${s.name}${s.amount ? ` ${s.amount}` : ""}`));
   for (const group of shoppingList().groups) {
     const rows = group.rows.filter((r) => !checked.has(r.key));
     if (!rows.length) continue;
     lines.push("", group.category, ...rows.map((r) => `- ${r.name}${r.amount ? ` ${r.amount}` : ""}`));
   }
+  if (lines.length === 1) return toast("Inget att dela.");
   const text = lines.join("\n");
   try {
     if (navigator.share) { await navigator.share({ title: "Inköpslista", text }); return; }
@@ -667,7 +883,11 @@ $("edit-delete").onclick = async () => {
   $("edit-dialog").close();
   if (editing) await removeItem(editing);
 };
-$("add-btn").onclick = () => (tab === "recept" ? openRecipe(null) : openEdit(null));
+$("add-btn").onclick = () => {
+  if (tab === "recept") openRecipe(null);
+  else if (tab === "vecka") openPlan(null);
+  else openEdit(null);
+};
 
 // ---------- Redigera / nytt recept ----------
 function parseIngredientLines(text) {
@@ -953,6 +1173,8 @@ window.addEventListener("offline", updateSync);
 function applyRemote(data) {
   items = data.items;
   recipes = data.recipes;
+  meals = data.meals;
+  shopping = data.shopping;
   links = cleanLinks(data.links);
   const ids = new Set(recipes.map((recipe) => recipe.id));
   selected = new Set(data.selected.filter((id) => ids.has(id)));
@@ -961,7 +1183,7 @@ function applyRemote(data) {
 }
 
 function clearData() {
-  items = []; recipes = []; links = {}; selected = new Set(); checked = new Set(); expanded = new Set();
+  items = []; recipes = []; meals = []; shopping = []; links = {}; selected = new Set(); checked = new Set(); expanded = new Set();
 }
 
 // Första gången på en enhet: erbjud att flytta det som bara låg lokalt upp till molnet.
@@ -1047,6 +1269,8 @@ async function startCloud() {
     if (!cloudEnabled) {
       items = await getAll("items");
       recipes = await getAll("recipes");
+      meals = await getAll("meals");
+      shopping = await getAll("shopping");
     }
   } catch (error) {
     $("list").textContent = `Kunde inte öppna databasen på den här enheten: ${error.message}`;

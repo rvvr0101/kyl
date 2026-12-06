@@ -40,6 +40,24 @@ Alternativ GitHub Pages:
 - Nya recept läggs till med **+ Nytt recept**. Skriv en ingrediens per rad (Ingrediens | Mängd | Kategori) eller klistra in kolumnerna från Excel.
 - Kategorier som ger fin sortering: Kött & Fågel, Grönsaker, Frukt, Mejeri, Frysvaror, Torrvaror, Konserver, Såser, Smaksättare, Buljong & Fond.
 
+## Vad kan jag laga nu?
+- Under **Recept** finns filtren **Kan lagas nu** (allt finns eller är alltid hemma) och **Saknar 1–2** (minst saknade först).
+- Jämförelsen gäller som tidigare om varan finns, inte mängden.
+
+## Veckomeny
+- Fliken **Vecka** visar måndag–söndag. Bläddra med ‹ ›, tryck **Idag** för att hoppa tillbaka.
+- **+ Planera måltid** (eller **Planera** på ett receptkort) lägger ett recept eller en egen måltid ("Rester", "Restaurang") på en dag. Varje recept visar om allt finns.
+- **Lägg veckans recept på inköpslistan** väljer veckans kommande recept, så samlas det som saknas under Inköpslista.
+
+## Egna varor på inköpslistan
+- Skriv en vara överst under **Inköpslista**. Valfri mängd: `Mjölk | 2 l`.
+- Varor som är slut i kylen har en 🛒-knapp som lägger dem på listan.
+- **Lägg avbockade i kylen** flyttar både receptvaror och egna varor till kylen (egna varor som 1 st på plats Övrigt, eller +1 om varan redan finns).
+- Veckomeny och egna varor synkas via Firebase som övrigt, men finns ännu **inte med i JSON-säkerhetskopian**.
+
+## Tester
+Logiken (matchning, mängder, veckodatum) ligger i `logic.js` och testas med `node --test tests/*.test.js`.
+
 ## Importfiler
 - `fridge-seed.json`: varor, recept och kopplingar. Ersätter det som finns.
 - `recipes-seed.json`: bara recept och kopplingar. Använd den om du redan ändrat antal i appen, så rörs inga varor.

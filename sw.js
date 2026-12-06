@@ -1,6 +1,6 @@
 // Gör att appen startar och fungerar utan internet.
-const CACHE = "smart-fridge-v3";
-const FILES = ["./", "index.html", "app.js", "style.css", "manifest.webmanifest", "firebase-config.js", "cloud.js", "icon-192.png", "icon-512.png"];
+const CACHE = "smart-fridge-v4";
+const FILES = ["./", "index.html", "app.js", "style.css", "manifest.webmanifest", "firebase-config.js", "cloud.js", "logic.js", "icon-192.png", "icon-512.png"];
 
 self.addEventListener("install", (event) => {
   event.waitUntil(caches.open(CACHE).then((cache) => cache.addAll(FILES)).then(() => self.skipWaiting()));

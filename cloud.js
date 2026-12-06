@@ -46,7 +46,7 @@ async function createCloud(config, hooks) {
     db = fs.getFirestore(app);
   }
 
-  const cache = { items: [], recipes: [], links: {}, selected: [], checked: [] };
+  const cache = { items: [], recipes: [], links: {}, selected: [], checked: [], meals: [], shopping: [] };
   const status = {};
   let unsubscribers = [];
   let emptyReported = false;
@@ -60,8 +60,8 @@ async function createCloud(config, hooks) {
   function publish() {
     const sources = Object.values(status);
     hooks.onData({ items: cache.items, recipes: cache.recipes, links: cache.links,
-      selected: cache.selected, checked: cache.checked });
-    hooks.onStatus({ pending: sources.some((s) => s.pending), fromCache: sources.length < 4 || sources.some((s) => s.fromCache) });
+      selected: cache.selected, checked: cache.checked, meals: cache.meals, shopping: cache.shopping });
+    hooks.onStatus({ pending: sources.some((s) => s.pending), fromCache: sources.length < 6 || sources.some((s) => s.fromCache) });
     if (!emptyReported && status.items && status.recipes && !status.items.fromCache && !status.recipes.fromCache
         && !cache.items.length && !cache.recipes.length) {
       emptyReported = true;
@@ -94,6 +94,12 @@ async function createCloud(config, hooks) {
       watch(fs.collection(db, "links"), "links", (snap) => {
         cache.links = Object.fromEntries(snap.docs.map((d) => [linkKey(d.id), d.data()]));
       }),
+      watch(fs.collection(db, "meals"), "meals", (snap) => {
+        cache.meals = snap.docs.map((d) => ({ ...d.data(), id: d.id }));
+      }),
+      watch(fs.collection(db, "shopping"), "shopping", (snap) => {
+        cache.shopping = snap.docs.map((d) => ({ ...d.data(), id: d.id }));
+      }),
       watch(fs.doc(db, "state", "shared"), "shared", (snap) => {
         const data = snap.exists() ? snap.data() : {};
         cache.selected = Array.isArray(data.selected) ? data.selected : [];
@@ -106,7 +112,7 @@ async function createCloud(config, hooks) {
     unsubscribers.forEach((unsubscribe) => unsubscribe());
     unsubscribers = [];
     Object.keys(status).forEach((key) => delete status[key]);
-    Object.assign(cache, { items: [], recipes: [], links: {}, selected: [], checked: [] });
+    Object.assign(cache, { items: [], recipes: [], links: {}, selected: [], checked: [], meals: [], shopping: [] });
     emptyReported = false;
   }
 

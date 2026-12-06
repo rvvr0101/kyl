@@ -49,3 +49,32 @@ Alternativ GitHub Pages:
 - Datan finns bara på surfplattan. Spara en säkerhetskopia (JSON) ibland, appen påminner efter 14 dagar.
 - Rensas webbläsarens data för sidan försvinner varorna. Återställ då från säkerhetskopian.
 - Uppdatera appen genom att ladda upp nya filer på samma ställe. Surfplattan hämtar dem när den är online.
+
+## Delad lista mellan flera enheter (Firebase)
+
+Utan inställningar körs appen bara lokalt. Med Firebase delas varor, recept, receptval och inköpslista mellan alla som
+har ett konto, till exempel surfplattan hemma och en telefon på jobbet. Ändringar syns direkt, och appen fungerar
+offline och skickar ändringarna när den är online igen. Antal ändras som skillnader, så två personer som tar samma
+vara samtidigt räknas båda. Datan lagras hos Google (Firebase). Gratisnivån (Spark) är mer än tillräcklig för två personer,
+men kontrollera gärna aktuella gränser i konsolen.
+
+### Uppsättning (görs en gång, cirka 10 minuter)
+1. Gå till console.firebase.google.com, välj **Add project**, ge det ett namn (till exempel `smart-fridge`) och stäng av Google Analytics.
+2. **Build > Firestore Database > Create database**. Välj en europeisk plats och starta i **production mode**.
+3. **Build > Authentication > Get started > Email/Password > Enable**. Gå sedan till fliken **Users > Add user** och skapa ett konto för er båda (e-post + lösenord).
+   Under Settings > User actions kan du stänga av "Enable create (sign-up)" om alternativet finns, så att ingen kan skapa nya konton.
+4. **Firestore Database > Rules**. Klistra in innehållet i `firestore.rules`, byt ut de två e-postadresserna mot era (små bokstäver) och tryck **Publish**.
+   Det är de här reglerna som skyddar datan, eftersom appens adress är offentlig.
+5. **Project settings (kugghjulet) > General > Your apps > Web (</>)**. Registrera en app och kopiera `apiKey`, `authDomain`, `projectId` och `appId`
+   till filen `firebase-config.js`. Värdena är inte hemliga.
+6. Ladda upp de uppdaterade filerna på GitHub (samma ställe som tidigare). Lägg också till `DITTANVÄNDARNAMN.github.io` under
+   Authentication > Settings > Authorized domains.
+7. Öppna appen på surfplattan och telefonen och logga in. Första gången på en enhet som redan har lokal data frågar appen om den ska laddas upp till molnet.
+   Annars importerar du `fridge-seed.json`.
+
+Menynamnen i Firebase kan skilja sig något från beskrivningen ovan.
+
+### Bra att veta
+- Första starten på varje enhet kräver internet, eftersom Firebase-biblioteken hämtas då. Därefter startar appen även offline.
+- Logga ut finns i menyn. Säkerhetskopior (JSON) fungerar fortfarande om du vill ha en egen kopia.
+- Slutar du använda molnet, töm fälten i `firebase-config.js` så körs appen lokalt igen (med den lokala kopia som fanns på enheten).

@@ -13,7 +13,7 @@
 <body>
 <header>
   <div class="top">
-    <div class="title"><h1 id="page-title">Kylen</h1><p id="summary"></p></div>
+    <div class="title"><h1 id="page-title">Kylen</h1><p><span id="summary"></span><span id="sync"></span></p></div>
     <input id="search" type="search" placeholder="Sök vara…" aria-label="Sök vara" autocomplete="off">
     <button id="menu-btn" class="icon" type="button" aria-label="Meny">⋮</button>
   </div>
@@ -87,6 +87,17 @@
   </div>
 </dialog>
 
+<dialog id="login-dialog">
+  <form id="login-form">
+    <h2>Logga in</h2>
+    <p class="muted">Logga in med kontot du fick för Smart Fridge. Det behövs bara första gången på varje enhet.</p>
+    <label>E-post <input id="l-email" type="email" autocomplete="username" required></label>
+    <label>Lösenord <input id="l-password" type="password" autocomplete="current-password" required></label>
+    <p id="login-error" class="error" hidden></p>
+    <div class="buttons"><button id="login-submit" type="submit">Logga in</button></div>
+  </form>
+</dialog>
+
 <dialog id="menu-dialog">
   <h2>Meny</h2>
   <div class="menu">
@@ -94,6 +105,8 @@
     <button id="m-csv" type="button" class="secondary">Exportera till Excel (CSV)</button>
     <button id="m-import" type="button" class="secondary">Importera från fil (JSON)</button>
     <label class="check"><input id="m-wake" type="checkbox"> Håll skärmen tänd</label>
+    <p id="account-info" class="muted" hidden></p>
+    <button id="m-logout" type="button" class="secondary" hidden>Logga ut</button>
     <p id="storage-info" class="muted"></p>
     <p class="muted">Allt sparas lokalt på den här enheten och fungerar utan internet. Ta en säkerhetskopia ibland.</p>
     <button id="menu-close" type="button">Stäng</button>
@@ -104,6 +117,8 @@
 <datalist id="zones"></datalist>
 <datalist id="units"></datalist>
 <datalist id="names"></datalist>
+<script src="firebase-config.js"></script>
+<script src="cloud.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

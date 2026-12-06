@@ -1,0 +1,13 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Bara de här två inloggade kontona får läsa och skriva. Skriv e-postadresserna med små bokstäver.
+    match /{document=**} {
+      allow read, write: if request.auth != null
+        && request.auth.token.email in [
+          'rasmusvaneryd1994@gmail.com',
+          'hejfia@hotmail.com'
+        ];
+    }
+  }
+}

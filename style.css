@@ -97,3 +97,5 @@ button.small { min-height: 40px; padding: 6px 12px; font-size: .9rem; }
 .option { margin: 0; padding: 6px 0; }
 @media (max-width: 520px) { .recipes { grid-template-columns: 1fr; } .ingredient .state { width: 84px; } }
 #menu-btn { margin-left: auto; }
+#sync { margin-left: 6px; }
+#login-dialog label { margin-bottom: 14px; }

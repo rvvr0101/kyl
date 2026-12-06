@@ -1,0 +1,179 @@
+"use strict";
+
+// Synkning mellan enheter via Firebase (Firestore + inloggning med e-post och lösenord).
+// Används bara när firebase-config.js är ifylld, annars körs appen lokalt på enheten.
+
+const FIREBASE_BASE = "https://www.gstatic.com/firebasejs/10.14.1/";
+
+function friendlyError(error) {
+  const code = (error && error.code) || "";
+  if (code === "permission-denied" || code === "firestore/permission-denied") {
+    return "Åtkomst nekad. Kontrollera att din e-post finns i Firestore-reglerna.";
+  }
+  if (code === "unavailable") return "Ingen kontakt med molnet just nu. Ändringar skickas när du är online igen.";
+  if (code === "not-found") return "Varan finns inte längre i molnet (någon har tagit bort den).";
+  return `Synkfel: ${(error && error.message) || code || "okänt fel"}`;
+}
+
+function friendlyAuthError(error) {
+  const code = (error && error.code) || "";
+  if (["auth/invalid-credential", "auth/wrong-password", "auth/user-not-found", "auth/invalid-email"].includes(code)) {
+    return "Fel e-post eller lösenord.";
+  }
+  if (code === "auth/network-request-failed") return "Ingen internetanslutning.";
+  if (code === "auth/too-many-requests") return "För många försök. Vänta en stund och försök igen.";
+  return `Inloggningen misslyckades${code ? ` (${code})` : ""}.`;
+}
+
+// hooks: onAuth(user|null), onData(data), onStatus({pending, fromCache}), onError(text), onServerEmpty()
+async function createCloud(config, hooks) {
+  const [appSdk, authSdk, fs] = await Promise.all([
+    import(FIREBASE_BASE + "firebase-app.js"),
+    import(FIREBASE_BASE + "firebase-auth.js"),
+    import(FIREBASE_BASE + "firebase-firestore.js"),
+  ]);
+  const app = appSdk.initializeApp({
+    apiKey: config.apiKey, authDomain: config.authDomain, projectId: config.projectId, appId: config.appId,
+  });
+  const auth = authSdk.getAuth(app);
+  let db;
+  try {
+    // Sparar en kopia på enheten så att appen fungerar offline och skickar ändringar när den är online igen.
+    db = fs.initializeFirestore(app, {
+      localCache: fs.persistentLocalCache({ tabManager: fs.persistentMultipleTabManager() }),
+    });
+  } catch {
+    db = fs.getFirestore(app);
+  }
+
+  const cache = { items: [], recipes: [], links: {}, selected: [], checked: [] };
+  const status = {};
+  let unsubscribers = [];
+  let emptyReported = false;
+
+  // Skrivningar bekräftas först när servern svarat, så appen väntar aldrig på dem (fungerar offline).
+  const write = (promise) => { Promise.resolve(promise).catch((error) => hooks.onError(friendlyError(error))); };
+  const clean = (data) => JSON.parse(JSON.stringify(data));
+  const linkId = (key) => "k_" + encodeURIComponent(key);
+  const linkKey = (id) => decodeURIComponent(id.slice(2));
+
+  function publish() {
+    const sources = Object.values(status);
+    hooks.onData({ items: cache.items, recipes: cache.recipes, links: cache.links,
+      selected: cache.selected, checked: cache.checked });
+    hooks.onStatus({ pending: sources.some((s) => s.pending), fromCache: sources.length < 4 || sources.some((s) => s.fromCache) });
+    if (!emptyReported && status.items && status.recipes && !status.items.fromCache && !status.recipes.fromCache
+        && !cache.items.length && !cache.recipes.length) {
+      emptyReported = true;
+      hooks.onServerEmpty();
+    }
+  }
+
+  function watch(ref, name, apply) {
+    return fs.onSnapshot(ref, { includeMetadataChanges: true }, (snap) => {
+      apply(snap);
+      status[name] = { pending: snap.metadata.hasPendingWrites, fromCache: snap.metadata.fromCache };
+      publish();
+    }, (error) => hooks.onError(friendlyError(error)));
+  }
+
+  function start() {
+    stop();
+    unsubscribers = [
+      watch(fs.collection(db, "items"), "items", (snap) => {
+        cache.items = snap.docs.map((d) => {
+          const data = d.data();
+          // Två som minskar samtidigt kan ge under noll. Det visas som slut.
+          return { ...data, id: d.id, qty: Math.max(0, Number(data.qty) || 0) };
+        });
+      }),
+      watch(fs.collection(db, "recipes"), "recipes", (snap) => {
+        cache.recipes = snap.docs.map((d) => ({ ...d.data(), id: d.id,
+          ingredients: Array.isArray(d.data().ingredients) ? d.data().ingredients : [] }));
+      }),
+      watch(fs.collection(db, "links"), "links", (snap) => {
+        cache.links = Object.fromEntries(snap.docs.map((d) => [linkKey(d.id), d.data()]));
+      }),
+      watch(fs.doc(db, "state", "shared"), "shared", (snap) => {
+        const data = snap.exists() ? snap.data() : {};
+        cache.selected = Array.isArray(data.selected) ? data.selected : [];
+        cache.checked = Array.isArray(data.checked) ? data.checked : [];
+      }),
+    ];
+  }
+
+  function stop() {
+    unsubscribers.forEach((unsubscribe) => unsubscribe());
+    unsubscribers = [];
+    Object.keys(status).forEach((key) => delete status[key]);
+    Object.assign(cache, { items: [], recipes: [], links: {}, selected: [], checked: [] });
+    emptyReported = false;
+  }
+
+  function commitInChunks(operations) {
+    for (let i = 0; i < operations.length; i += 400) {
+      const batch = fs.writeBatch(db);
+      operations.slice(i, i + 400).forEach((operation) => operation(batch));
+      write(batch.commit());
+    }
+  }
+
+  authSdk.onAuthStateChanged(auth, (user) => hooks.onAuth(user ? { email: user.email } : null));
+
+  return {
+    signIn: (email, password) => authSdk.signInWithEmailAndPassword(auth, email, password),
+    signOut: () => authSdk.signOut(auth),
+    start,
+    stop,
+
+    // Sparar och returnerar id direkt (Firestore skapar id lokalt, även offline).
+    put(store, value) {
+      const { id, ...data } = value;
+      const ref = id ? fs.doc(db, store, String(id)) : fs.doc(fs.collection(db, store));
+      write(fs.setDoc(ref, clean(data)));
+      return ref.id;
+    },
+
+    remove(store, id) {
+      write(fs.deleteDoc(fs.doc(db, store, String(id))));
+    },
+
+    replace(store, list) {
+      const operations = [];
+      cache[store].forEach((old) => operations.push((batch) => batch.delete(fs.doc(db, store, old.id))));
+      list.forEach((value) => {
+        const { id, ...data } = value;
+        operations.push((batch) => batch.set(fs.doc(fs.collection(db, store)), clean(data)));
+      });
+      commitInChunks(operations);
+    },
+
+    // Ändrar antal som en differens, så att två personer som tar samma vara samtidigt båda räknas.
+    adjust(id, delta) {
+      write(fs.updateDoc(fs.doc(db, "items", String(id)), { qty: fs.increment(delta), updatedAt: Date.now() }));
+    },
+
+    metaSet(key, value) {
+      if (key === "links") {
+        const operations = [];
+        for (const [name, link] of Object.entries(value)) {
+          if (JSON.stringify(cache.links[name]) !== JSON.stringify(link)) {
+            operations.push((batch) => batch.set(fs.doc(db, "links", linkId(name)), clean(link)));
+          }
+        }
+        for (const name of Object.keys(cache.links)) {
+          if (!(name in value)) operations.push((batch) => batch.delete(fs.doc(db, "links", linkId(name))));
+        }
+        commitInChunks(operations);
+      } else if (key === "selected" || key === "checked") {
+        const before = new Set(cache[key]);
+        const after = new Set(value);
+        const added = [...after].filter((x) => !before.has(x));
+        const removed = [...before].filter((x) => !after.has(x));
+        const ref = fs.doc(db, "state", "shared");
+        if (added.length) write(fs.setDoc(ref, { [key]: fs.arrayUnion(...added) }, { merge: true }));
+        if (removed.length) write(fs.setDoc(ref, { [key]: fs.arrayRemove(...removed) }, { merge: true }));
+      }
+    },
+  };
+}

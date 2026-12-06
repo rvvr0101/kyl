@@ -30,6 +30,12 @@ let undoAction = null;
 let toastTimer = 0;
 let wakeLock = null;
 let wantWake = false;
+const CLOUD_CONFIG = window.FRIDGE_FIREBASE || {};
+const cloudEnabled = Boolean(CLOUD_CONFIG.apiKey && CLOUD_CONFIG.projectId);
+const SHARED_KEYS = new Set(["links", "selected", "checked"]);
+let cloud = null;
+let cloudUser = null;
+let cloudStatus = { pending: false, fromCache: true };
 
 function el(tag, props = {}, ...children) {
   const node = Object.assign(document.createElement(tag), props);
@@ -99,9 +105,20 @@ async function replaceIn(store, list) {
   await finished;
 }
 
+const dbPut = async (store, value) => (cloud ? cloud.put(store, value) : putIn(store, value));
+const dbDelete = async (store, id) => (cloud ? cloud.remove(store, id) : deleteIn(store, id));
+const dbReplace = async (store, list) => (cloud ? cloud.replace(store, list) : replaceIn(store, list));
+// I molnläget kommer ändringar via synkningen, så där finns inget att läsa om.
+async function reloadLocal() {
+  if (cloud) return;
+  items = await getAll("items");
+  recipes = await getAll("recipes");
+}
+
 const metaGet = (key) => request(db.transaction("meta").objectStore("meta").get(key));
 
 async function metaSet(key, value) {
+  if (cloud && SHARED_KEYS.has(key)) return cloud.metaSet(key, value);
   const tx = db.transaction("meta", "readwrite");
   const finished = done(tx);
   tx.objectStore("meta").put(value, key);
@@ -119,10 +136,10 @@ const saveChecked = () => saveMeta("checked", [...checked]);
 async function persist(item) {
   item.updatedAt = Date.now();
   try {
-    item.id = await putIn("items", item);
+    item.id = await dbPut("items", item);
   } catch (error) {
     toast(`Kunde inte spara: ${error.message}`);
-    items = await getAll("items");
+    await reloadLocal();
     render();
   }
 }
@@ -131,9 +148,13 @@ async function changeQty(item, delta) {
   const next = Math.max(0, Math.round((item.qty + delta) * 100) / 100);
   if (next === item.qty) return;
   const before = { ...item };
-  item.qty = next;
-  render();
-  await persist(item);
+  if (cloud) {
+    cloud.adjust(item.id, next - item.qty); // differens: samtidiga ändringar från två personer räknas båda
+  } else {
+    item.qty = next;
+    render();
+    await persist(item);
+  }
   toast(`${item.name}: ${fmt(before.qty)} → ${next === 0 ? "slut" : fmt(next)}`, () => restore(before));
 }
 
@@ -149,10 +170,10 @@ async function removeItem(item, withUndo = true) {
   items = items.filter((other) => other.id !== item.id);
   render();
   try {
-    await deleteIn("items", item.id);
+    await dbDelete("items", item.id);
   } catch (error) {
     toast(`Kunde inte ta bort: ${error.message}`);
-    items = await getAll("items");
+    await reloadLocal();
     render();
     return;
   }
@@ -681,10 +702,10 @@ function recipeError(text) {
 
 async function persistRecipe(recipe) {
   try {
-    recipe.id = await putIn("recipes", recipe);
+    recipe.id = await dbPut("recipes", recipe);
   } catch (error) {
     toast(`Kunde inte spara: ${error.message}`);
-    recipes = await getAll("recipes");
+    await reloadLocal();
     render();
   }
 }
@@ -733,7 +754,7 @@ $("recipe-delete").onclick = async () => {
   saveSelected();
   pruneChecked();
   render();
-  try { await deleteIn("recipes", gone.id); } catch (error) { toast(`Kunde inte ta bort: ${error.message}`); return; }
+  try { await dbDelete("recipes", gone.id); } catch (error) { toast(`Kunde inte ta bort: ${error.message}`); return; }
   toast(`Tog bort ${gone.name}`, () => restoreRecipe(gone));
 };
 
@@ -839,10 +860,10 @@ async function importFile(file) {
   if (replaced.length && !confirm(`Ersätta ${replaced.join(" och ")} från filen?`)) return;
 
   try {
-    if (doItems) { await replaceIn("items", imported.clean); items = await getAll("items"); }
+    if (doItems) { await dbReplace("items", imported.clean); await reloadLocal(); }
     if (doRecipes) {
-      await replaceIn("recipes", newRecipes);
-      recipes = await getAll("recipes");
+      await dbReplace("recipes", newRecipes);
+      await reloadLocal();
       selected = new Set();
       checked = new Set();
       expanded = new Set();
@@ -864,7 +885,7 @@ async function importFile(file) {
 async function checkBackup() {
   let last = 0;
   try { last = (await metaGet("lastBackup")) || 0; } catch { /* visa bannern ändå */ }
-  $("backup-banner").hidden = !((items.length || recipes.length) && Date.now() - last > BACKUP_DAYS * 864e5);
+  $("backup-banner").hidden = cloud !== null || !((items.length || recipes.length) && Date.now() - last > BACKUP_DAYS * 864e5);
 }
 
 $("banner-export").onclick = exportBackup;
@@ -884,8 +905,13 @@ document.addEventListener("visibilitychange", () => {
 $("menu-btn").onclick = async () => {
   $("m-wake").checked = wantWake;
   let info = "";
+  $("account-info").hidden = !cloud;
+  $("m-logout").hidden = !cloud;
+  if (cloud) $("account-info").textContent = cloudUser ? `Inloggad som ${cloudUser.email}` : "";
   try {
-    if (navigator.storage && navigator.storage.persisted) {
+    if (cloud) {
+      info = "Synkas via molnet och fungerar offline. Ändringar skickas när du är online igen.";
+    } else if (navigator.storage && navigator.storage.persisted) {
       info = (await navigator.storage.persisted())
         ? "Lagringen är skyddad mot automatisk rensning."
         : "Lagringen kan rensas av webbläsaren vid brist på utrymme. Ta säkerhetskopior.";
@@ -909,25 +935,134 @@ $("import-file").onchange = async (event) => {
   if (file) await importFile(file);
 };
 
+// ---------- Molnsynk (inloggning, live-uppdatering, status) ----------
+function updateSync() {
+  let text = "";
+  if (cloud && cloudUser) {
+    if (!navigator.onLine) text = "☁ offline" + (cloudStatus.pending ? ", väntar på att skicka" : "");
+    else if (cloudStatus.pending && cloudStatus.fromCache) text = "☁ väntar på anslutning, ändringarna är sparade";
+    else if (cloudStatus.pending) text = "☁ skickar…";
+    else if (cloudStatus.fromCache) text = "☁ ansluter…";
+    else text = "☁ synkad";
+  }
+  $("sync").textContent = text ? ` · ${text}` : "";
+}
+window.addEventListener("online", updateSync);
+window.addEventListener("offline", updateSync);
+
+function applyRemote(data) {
+  items = data.items;
+  recipes = data.recipes;
+  links = cleanLinks(data.links);
+  const ids = new Set(recipes.map((recipe) => recipe.id));
+  selected = new Set(data.selected.filter((id) => ids.has(id)));
+  checked = new Set(data.checked);
+  render();
+}
+
+function clearData() {
+  items = []; recipes = []; links = {}; selected = new Set(); checked = new Set(); expanded = new Set();
+}
+
+// Första gången på en enhet: erbjud att flytta det som bara låg lokalt upp till molnet.
+async function offerMigration() {
+  try {
+    if (await metaGet("migrated")) return;
+    const localItems = await getAll("items");
+    const localRecipes = await getAll("recipes");
+    if (!localItems.length && !localRecipes.length) return;
+    await metaSet("migrated", true);
+    if (!confirm(`Den här enheten har ${localItems.length} varor och ${localRecipes.length} recept som bara finns här. ` +
+        "Ladda upp dem till molnet så att alla ser samma lista?")) return;
+    const strip = ({ id, ...rest }) => rest;
+    if (localItems.length) cloud.replace("items", localItems.map(strip));
+    if (localRecipes.length) cloud.replace("recipes", localRecipes.map(strip));
+    const localLinks = cleanLinks(await metaGet("links"));
+    if (Object.keys(localLinks).length) cloud.metaSet("links", localLinks);
+    toast("Laddade upp varor och recept till molnet.");
+  } catch (error) {
+    toast(`Kunde inte flytta lokal data: ${error.message}`);
+  }
+}
+
+function showLogin(message = "") {
+  $("login-error").textContent = message;
+  $("login-error").hidden = !message;
+  $("login-submit").disabled = false;
+  if (!$("login-dialog").open) $("login-dialog").showModal();
+}
+
+$("login-dialog").addEventListener("cancel", (event) => event.preventDefault()); // går inte att stänga utan inloggning
+$("login-form").onsubmit = async (event) => {
+  event.preventDefault();
+  $("login-submit").disabled = true;
+  $("login-error").hidden = true;
+  try {
+    await cloud.signIn($("l-email").value.trim(), $("l-password").value);
+    $("l-password").value = "";
+  } catch (error) {
+    showLogin(friendlyAuthError(error));
+  }
+};
+$("m-logout").onclick = async () => {
+  $("menu-dialog").close();
+  if (cloud) await cloud.signOut();
+};
+
+async function startCloud() {
+  $("list").replaceChildren(el("p", { className: "empty-state", textContent: "Ansluter…" }));
+  try {
+    cloud = await createCloud(CLOUD_CONFIG, {
+      onAuth(user) {
+        cloudUser = user;
+        if (user) {
+          if ($("login-dialog").open) $("login-dialog").close();
+          cloud.start();
+        } else {
+          cloud.stop();
+          clearData();
+          cloudStatus = { pending: false, fromCache: true };
+          render();
+          showLogin();
+        }
+        updateSync();
+      },
+      onData: applyRemote,
+      onStatus(status) { cloudStatus = status; updateSync(); },
+      onError: (message) => toast(message),
+      onServerEmpty: offerMigration,
+    });
+  } catch (error) {
+    cloud = null;
+    $("list").replaceChildren(el("div", { className: "empty-state" },
+      el("p", { textContent: "Kunde inte starta synkningen. Kontrollera internetanslutningen första gången på en enhet." }),
+      el("div", { className: "buttons" }, el("button", { type: "button", textContent: "Försök igen", onclick: () => location.reload() }))));
+  }
+}
+
 // ---------- Start ----------
 (async function init() {
   try {
     db = await openDb();
-    items = await getAll("items");
-    recipes = await getAll("recipes");
+    if (!cloudEnabled) {
+      items = await getAll("items");
+      recipes = await getAll("recipes");
+    }
   } catch (error) {
     $("list").textContent = `Kunde inte öppna databasen på den här enheten: ${error.message}`;
     return;
   }
   try {
     wantWake = Boolean(await metaGet("wake"));
-    links = cleanLinks(await metaGet("links"));
-    const ids = new Set(recipes.map((r) => r.id));
-    selected = new Set(((await metaGet("selected")) || []).filter((id) => ids.has(id)));
-    checked = new Set((await metaGet("checked")) || []);
+    if (!cloudEnabled) {
+      links = cleanLinks(await metaGet("links"));
+      const ids = new Set(recipes.map((r) => r.id));
+      selected = new Set(((await metaGet("selected")) || []).filter((id) => ids.has(id)));
+      checked = new Set((await metaGet("checked")) || []);
+    }
   } catch { /* börja om med tomma val */ }
   if (wantWake) setWake(true);
-  render();
+  if (cloudEnabled) await startCloud(); else render();
   checkBackup();
   try { if (navigator.storage && navigator.storage.persist) await navigator.storage.persist(); } catch { /* ignoreras */ }
   if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(() => {});

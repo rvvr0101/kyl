@@ -1,6 +1,6 @@
 // Gör att appen startar och fungerar utan internet.
-const CACHE = "smart-fridge-v2";
-const FILES = ["./", "index.html", "app.js", "style.css", "manifest.webmanifest", "icon-192.png", "icon-512.png"];
+const CACHE = "smart-fridge-v3";
+const FILES = ["./", "index.html", "app.js", "style.css", "manifest.webmanifest", "firebase-config.js", "cloud.js", "icon-192.png", "icon-512.png"];
 
 self.addEventListener("install", (event) => {
   event.waitUntil(caches.open(CACHE).then((cache) => cache.addAll(FILES)).then(() => self.skipWaiting()));
@@ -16,7 +16,11 @@ self.addEventListener("activate", (event) => {
 // Först nätverket (så uppdateringar slår igenom), annars det som sparats.
 self.addEventListener("fetch", (event) => {
   const request = event.request;
-  if (request.method !== "GET" || new URL(request.url).origin !== location.origin) return;
+  const url = new URL(request.url);
+  // Appens egna filer och Firebase-biblioteken sparas, så att appen startar även offline.
+  const own = url.origin === location.origin;
+  const library = url.hostname === "www.gstatic.com" && url.pathname.startsWith("/firebasejs/");
+  if (request.method !== "GET" || !(own || library)) return;
   event.respondWith(
     fetch(request).then((response) => {
       if (response.ok) {

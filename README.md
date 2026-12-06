@@ -29,6 +29,22 @@ Alternativ GitHub Pages:
 - **+ Ny vara** lägger till. Ett antal på 0 visas som "Slut" och hamnar under filtret Slut.
 - Menyn: säkerhetskopia, Excel-export (CSV), import och "Håll skärmen tänd".
 
+## Recept och inköpslista
+- Fliken **Recept** visar om varje ingrediens finns i kylen (Finns, Slut eller Saknas). Tryck på ett recept för detaljer.
+- **Välj** ett eller flera recept. Fliken **Inköpslista** samlar det som saknas, summerar mängder och sorterar per kategori.
+- Jämförelsen gäller om varan finns, inte hur mycket. Matgrädde "2,5 dl" jämförs alltså inte mot hur mycket du har.
+- Appen kopplar bara ingrediens och vara automatiskt när namnen är identiska. Annars visas "Saknas": tryck **Koppla**,
+  välj varan i kylen, och kopplingen sparas. Där kan du också välja "Alltid hemma" (salt, vatten).
+- **Lägg avbockade i kylen** lägger det du köpt i kylen (frysvaror i Frys, torrvaror i Skafferi, resten i Övrigt) så att det försvinner från listan.
+- **Dela / kopiera listan** skickar listan till valfri app, till exempel Meddelanden.
+- Nya recept läggs till med **+ Nytt recept**. Skriv en ingrediens per rad (Ingrediens | Mängd | Kategori) eller klistra in kolumnerna från Excel.
+- Kategorier som ger fin sortering: Kött & Fågel, Grönsaker, Frukt, Mejeri, Frysvaror, Torrvaror, Konserver, Såser, Smaksättare, Buljong & Fond.
+
+## Importfiler
+- `fridge-seed.json`: varor, recept och kopplingar. Ersätter det som finns.
+- `recipes-seed.json`: bara recept och kopplingar. Använd den om du redan ändrat antal i appen, så rörs inga varor.
+- Frys och skafferi: lägg varorna med plats Frys eller Skafferi, så börjar ingredienser som Kycklingfilé matchas.
+
 ## Viktigt
 - Datan finns bara på surfplattan. Spara en säkerhetskopia (JSON) ibland, appen påminner efter 14 dagar.
 - Rensas webbläsarens data för sidan försvinner varorna. Återställ då från säkerhetskopian.

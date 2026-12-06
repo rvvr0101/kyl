@@ -1,16 +1,31 @@
 "use strict";
 
 const $ = (id) => document.getElementById(id);
-const DEFAULT_ZONES = ["Översta hyllan", "Dörr", "Mittenhylla", "Nedersta hyllan", "Vänster låda", "Höger låda"];
+const DEFAULT_ZONES = ["Översta hyllan", "Dörr", "Mittenhylla", "Nedersta hyllan", "Vänster låda", "Höger låda", "Frys", "Skafferi"];
 const DEFAULT_UNITS = ["st", "pkt", "burk", "port", "förp"];
+const CATEGORY_ORDER = ["Kött & Fågel", "Fisk & Skaldjur", "Grönsaker", "Frukt", "Mejeri", "Frysvaror",
+  "Torrvaror", "Konserver", "Såser", "Smaksättare", "Buljong & Fond"];
+const ZONE_FOR_CATEGORY = { "Frysvaror": "Frys", "Torrvaror": "Skafferi", "Konserver": "Skafferi",
+  "Smaksättare": "Skafferi", "Buljong & Fond": "Skafferi" };
+const COUNT_UNITS = ["st", "pkt", "burk", "port", "förp", "påse", "flask"];
+const STATE_LABEL = { finns: "✅ Finns", slut: "⚠️ Slut", saknas: "❌ Saknas", alltid: "✔️ Alltid hemma" };
 const BACKUP_DAYS = 14;
 const MAX_QTY = 9999;
 
 let db;
 let items = [];
+let recipes = [];
+let links = {};            // ingrediens -> { names: [...] } eller { always: true }
+let selected = new Set();  // valda recept-id
+let checked = new Set();   // avbockade varor på inköpslistan
+let expanded = new Set();  // uppfällda recept
+let tab = "kylen";
 let filter = "alla";
 let query = "";
 let editing = null;
+let editingRecipe = null;
+let linkTarget = null;
+let linkChoice = new Set();
 let undoAction = null;
 let toastTimer = 0;
 let wakeLock = null;
@@ -25,7 +40,8 @@ function el(tag, props = {}, ...children) {
 const numberFormat = new Intl.NumberFormat("sv-SE", { maximumFractionDigits: 2 });
 const fmt = (value) => numberFormat.format(value);
 const today = () => new Date().toLocaleDateString("sv-SE");
-const collator = new Intl.Collator("sv");
+const collator = new Intl.Collator("sv", { numeric: true });
+const keyOf = (text) => String(text).trim().replace(/\s+/g, " ").toLocaleLowerCase("sv");
 
 // ---------- Databas (IndexedDB, ligger på surfplattan) ----------
 function request(req) {
@@ -45,39 +61,41 @@ function done(tx) {
 
 function openDb() {
   return new Promise((resolve, reject) => {
-    const open = indexedDB.open("smart-fridge-tablet", 1);
+    const open = indexedDB.open("smart-fridge-tablet", 2);
     open.onupgradeneeded = () => {
-      open.result.createObjectStore("items", { keyPath: "id", autoIncrement: true });
-      open.result.createObjectStore("meta");
+      const d = open.result;
+      if (!d.objectStoreNames.contains("items")) d.createObjectStore("items", { keyPath: "id", autoIncrement: true });
+      if (!d.objectStoreNames.contains("meta")) d.createObjectStore("meta");
+      if (!d.objectStoreNames.contains("recipes")) d.createObjectStore("recipes", { keyPath: "id", autoIncrement: true });
     };
     open.onsuccess = () => resolve(open.result);
     open.onerror = () => reject(open.error);
   });
 }
 
-const dbAll = () => request(db.transaction("items").objectStore("items").getAll());
+const getAll = (store) => request(db.transaction(store).objectStore(store).getAll());
 
-async function dbPut(item) {
-  const tx = db.transaction("items", "readwrite");
+async function putIn(store, value) {
+  const tx = db.transaction(store, "readwrite");
   const finished = done(tx);
-  const id = await request(tx.objectStore("items").put(item));
+  const id = await request(tx.objectStore(store).put(value));
   await finished;
   return id;
 }
 
-async function dbDelete(id) {
-  const tx = db.transaction("items", "readwrite");
+async function deleteIn(store, id) {
+  const tx = db.transaction(store, "readwrite");
   const finished = done(tx);
-  tx.objectStore("items").delete(id);
+  tx.objectStore(store).delete(id);
   await finished;
 }
 
-async function dbReplaceAll(newItems) {
-  const tx = db.transaction("items", "readwrite");
+async function replaceIn(store, list) {
+  const tx = db.transaction(store, "readwrite");
   const finished = done(tx);
-  const store = tx.objectStore("items");
-  store.clear();
-  newItems.forEach((item) => store.add(item));
+  const objectStore = tx.objectStore(store);
+  objectStore.clear();
+  list.forEach((value) => objectStore.add(value));
   await finished;
 }
 
@@ -90,14 +108,21 @@ async function metaSet(key, value) {
   await finished;
 }
 
-// ---------- Ändringar ----------
+async function saveMeta(key, value) {
+  try { await metaSet(key, value); } catch (error) { toast(`Kunde inte spara: ${error.message}`); }
+}
+const saveLinks = () => saveMeta("links", links);
+const saveSelected = () => saveMeta("selected", [...selected]);
+const saveChecked = () => saveMeta("checked", [...checked]);
+
+// ---------- Ändringar i kylen ----------
 async function persist(item) {
   item.updatedAt = Date.now();
   try {
-    item.id = await dbPut(item);
+    item.id = await putIn("items", item);
   } catch (error) {
     toast(`Kunde inte spara: ${error.message}`);
-    items = await dbAll();
+    items = await getAll("items");
     render();
   }
 }
@@ -124,10 +149,10 @@ async function removeItem(item, withUndo = true) {
   items = items.filter((other) => other.id !== item.id);
   render();
   try {
-    await dbDelete(item.id);
+    await deleteIn("items", item.id);
   } catch (error) {
     toast(`Kunde inte ta bort: ${error.message}`);
-    items = await dbAll();
+    items = await getAll("items");
     render();
     return;
   }
@@ -150,6 +175,92 @@ $("toast-undo").onclick = async () => {
   undoAction = null;
   if (action) await action();
 };
+
+// ---------- Receptjämförelse ----------
+function stem(word) {
+  if (word.length > 5) {
+    for (const end of ["erna", "arna", "orna", "er", "ar", "or"]) {
+      if (word.endsWith(end)) return word.slice(0, -end.length);
+    }
+  }
+  return word;
+}
+
+function tokens(text) {
+  return String(text).toLocaleLowerCase("sv").replace(/\([^)]*\)/g, " ")
+    .replace(/[^\p{L}\p{N}]+/gu, " ").trim().split(" ").filter(Boolean).map(stem);
+}
+
+// Försiktig automatisk koppling: ingrediensen och varan måste bestå av exakt samma ord.
+// Det är hellre "Saknas" än ett felaktigt "Finns" (en matlåda med köttfärs är inte köttfärs),
+// så resten kopplar du själv en gång med "Koppla".
+const signature = (text) => [...new Set(tokens(text))].sort().join(" ");
+
+function autoMatch(name) {
+  const want = signature(name);
+  if (!want) return [];
+  return [...new Set(items.filter((item) => signature(item.name) === want).map((item) => keyOf(item.name)))];
+}
+
+function matchedNames(ingredient) {
+  const link = links[keyOf(ingredient.name)];
+  return link && link.names ? link.names : (link && link.always ? [] : autoMatch(ingredient.name));
+}
+
+function resolve(ingredient) {
+  const link = links[keyOf(ingredient.name)];
+  if (link && link.always) return { state: "alltid", label: "" };
+  const names = new Set(matchedNames(ingredient));
+  const matched = items.filter((item) => names.has(keyOf(item.name)));
+  if (!matched.length) return { state: "saknas", label: "" };
+  const label = [...new Set(matched.map((item) => `${item.name} (${item.zone})`))].slice(0, 3).join(", ");
+  return { state: matched.some((item) => item.qty > 0) ? "finns" : "slut", label };
+}
+
+function parseAmount(text) {
+  const match = /^(ca\.?\s*)?(\d+(?:[.,]\d+)?)\s*(.*)$/i.exec(String(text).trim());
+  return match ? { approx: Boolean(match[1]), n: Number(match[2].replace(",", ".")), unit: match[3].trim() } : null;
+}
+
+function combineAmounts(list) {
+  const amounts = list.filter(Boolean);
+  const parsed = amounts.map(parseAmount);
+  if (parsed.length && parsed.every(Boolean) && parsed.every((p) => p.unit.toLowerCase() === parsed[0].unit.toLowerCase())) {
+    const sum = parsed.reduce((total, p) => total + p.n, 0);
+    return `${parsed.some((p) => p.approx) ? "ca " : ""}${fmt(sum)}${parsed[0].unit ? " " + parsed[0].unit : ""}`;
+  }
+  return [...new Set(amounts)].join(" + ");
+}
+
+const recipeLabel = (recipe) => (/^(#\d+)\s*:/.exec(recipe.name) || [])[1] || recipe.name;
+const sortedRecipes = () => [...recipes].sort((a, b) => collator.compare(a.name, b.name));
+
+function shoppingList() {
+  const wanted = new Map();
+  const have = [];
+  for (const recipe of sortedRecipes().filter((r) => selected.has(r.id))) {
+    for (const ingredient of recipe.ingredients) {
+      const { state } = resolve(ingredient);
+      if (state === "finns" || state === "alltid") { have.push(ingredient.name); continue; }
+      const key = keyOf(ingredient.name);
+      if (!wanted.has(key)) wanted.set(key, { key, name: ingredient.name, amounts: [], recipes: [], category: "", state });
+      const entry = wanted.get(key);
+      entry.amounts.push(ingredient.amount);
+      if (!entry.recipes.includes(recipeLabel(recipe))) entry.recipes.push(recipeLabel(recipe));
+      if (!entry.category) entry.category = ingredient.category;
+    }
+  }
+  const byCategory = new Map();
+  for (const entry of wanted.values()) {
+    const category = entry.category || "Övrigt";
+    if (!byCategory.has(category)) byCategory.set(category, []);
+    byCategory.get(category).push({ ...entry, amount: combineAmounts(entry.amounts) });
+  }
+  const rank = (category) => (CATEGORY_ORDER.includes(category) ? CATEGORY_ORDER.indexOf(category) : 99);
+  const groups = [...byCategory.entries()].sort((a, b) => rank(a[0]) - rank(b[0]) || collator.compare(a[0], b[0]))
+    .map(([category, rows]) => ({ category, rows: rows.sort((a, b) => collator.compare(a.name, b.name)) }));
+  return { groups, total: wanted.size, have: [...new Set(have)] };
+}
 
 // ---------- Visning ----------
 function zoneOrder() {
@@ -182,7 +293,7 @@ function row(item) {
   return el("div", { className: "row" + (item.qty === 0 ? " empty" : "") }, info, minus, qty, plus);
 }
 
-function render() {
+function renderFridge() {
   const zones = zoneOrder();
   const outCount = items.filter((item) => item.qty === 0).length;
   if (filter === "slut" && !outCount) filter = "alla";
@@ -221,10 +332,263 @@ function render() {
     groups.push(el("p", { className: "empty-state", textContent: "Inget matchar." }));
   }
   $("list").replaceChildren(...groups);
+}
+
+function ingredientRow(ingredient) {
+  const { state, label } = resolve(ingredient);
+  const link = el("button", { type: "button", className: "secondary small", textContent: "Koppla",
+    onclick: () => openLink(ingredient) });
+  link.setAttribute("aria-label", `Koppla ${ingredient.name} till en vara i kylen`);
+  return el("div", { className: `ingredient ${state}` },
+    el("span", { className: "state", textContent: STATE_LABEL[state] }),
+    el("span", { className: "ing-name" },
+      el("span", { textContent: ingredient.name }),
+      el("small", { textContent: [ingredient.amount, label && `→ ${label}`].filter(Boolean).join(" · ") })),
+    link);
+}
+
+function recipeCard(recipe) {
+  const states = recipe.ingredients.map((ingredient) => resolve(ingredient).state);
+  const missing = states.filter((s) => s === "saknas" || s === "slut").length;
+  const open = expanded.has(recipe.id);
+  const picked = selected.has(recipe.id);
+  const pick = el("button", { type: "button", className: "pick" + (picked ? "" : " secondary"),
+    textContent: picked ? "✓ Vald" : "Välj", onclick: () => toggleRecipe(recipe) });
+  pick.setAttribute("aria-pressed", String(picked));
+  pick.setAttribute("aria-label", `Välj ${recipe.name}`);
+  const head = el("div", { className: "recipe-head" }, pick,
+    el("button", { type: "button", className: "info", onclick: () => {
+      if (open) expanded.delete(recipe.id); else expanded.add(recipe.id);
+      render();
+    } },
+      el("span", { className: "name", textContent: recipe.name }),
+      el("span", { className: "sub" + (missing ? "" : " ok"),
+        textContent: missing ? `Saknar ${missing} av ${states.length}` : "Allt finns" }),
+    ),
+    el("span", { className: "chev", textContent: open ? "▴" : "▾" }));
+  const card = el("article", { className: "recipe" + (picked ? " picked" : "") }, head);
+  if (open) {
+    card.append(el("div", { className: "ingredients" }, ...recipe.ingredients.map(ingredientRow)),
+      el("div", { className: "buttons pad" },
+        el("button", { type: "button", className: "secondary", textContent: "Ändra recept", onclick: () => openRecipe(recipe) })));
+  }
+  return card;
+}
+
+function renderRecipes() {
+  const list = sortedRecipes();
+  $("summary").textContent = "";
+  const parts = [];
+  if (!list.length) {
+    parts.push(el("div", { className: "empty-state" },
+      el("p", { textContent: "Inga recept än." }),
+      el("div", { className: "buttons" },
+        el("button", { type: "button", textContent: "Importera från fil", onclick: () => $("import-file").click() }),
+        el("button", { type: "button", className: "secondary", textContent: "Nytt recept", onclick: () => openRecipe(null) }))));
+  } else {
+    parts.push(el("p", { className: "muted hint", textContent:
+      "Jämförelsen visar om varan finns i kylen, inte hur mycket. Välj recept för att få en inköpslista." }));
+    if (selected.size) {
+      const { total } = shoppingList();
+      parts.push(el("div", { className: "selection" },
+        el("span", { textContent: `${selected.size} valda · ${total ? `${total} att köpa` : "allt finns hemma"}` }),
+        el("div", { className: "buttons" },
+          el("button", { type: "button", textContent: "Visa inköpslista", onclick: () => { tab = "inkop"; render(); } }),
+          el("button", { type: "button", className: "secondary", textContent: "Rensa val", onclick: clearSelection }))));
+    }
+    parts.push(el("div", { className: "recipes" }, ...list.map(recipeCard)));
+  }
+  $("list").replaceChildren(...parts);
+}
+
+function renderShopping() {
+  $("summary").textContent = "";
+  const parts = [];
+  if (!selected.size) {
+    parts.push(el("div", { className: "empty-state" },
+      el("p", { textContent: "Välj ett eller flera recept så skapas inköpslistan här." }),
+      el("div", { className: "buttons" },
+        el("button", { type: "button", textContent: "Till recepten", onclick: () => { tab = "recept"; render(); } }))));
+  } else {
+    const { groups, total, have } = shoppingList();
+    const names = sortedRecipes().filter((r) => selected.has(r.id)).map(recipeLabel).join(", ");
+    parts.push(el("p", { className: "muted hint", textContent: `Recept: ${names}` }));
+    if (!total) parts.push(el("p", { className: "empty-state", textContent: "Allt som behövs finns i kylen." }));
+    for (const group of groups) {
+      parts.push(el("section", { className: "group" }, el("h2", { textContent: group.category }),
+        el("div", { className: "shop" }, ...group.rows.map((entry) => {
+          const on = checked.has(entry.key);
+          const rowButton = el("button", { type: "button", className: "shop-row" + (on ? " done" : ""),
+            onclick: () => toggleChecked(entry.key) },
+            el("span", { className: "box", textContent: on ? "☑" : "☐" }),
+            el("span", { className: "ing-name" },
+              el("span", { textContent: entry.name }),
+              el("small", { textContent: entry.recipes.join(", ") + (entry.state === "slut" ? " · slut i kylen" : "") })),
+            el("span", { className: "amount", textContent: entry.amount }));
+          rowButton.setAttribute("aria-pressed", String(on));
+          return rowButton;
+        }))));
+    }
+    if (total) {
+      parts.push(el("div", { className: "buttons pad" },
+        el("button", { type: "button", textContent: "Dela / kopiera listan", onclick: shareList }),
+        el("button", { type: "button", className: "secondary", textContent: "Lägg avbockade i kylen", onclick: stockChecked })));
+    }
+    if (have.length) {
+      parts.push(el("details", { className: "have" }, el("summary", { textContent: `Redan hemma (${have.length})` }),
+        el("p", { className: "muted", textContent: have.join(", ") })));
+    }
+  }
+  $("list").replaceChildren(...parts);
+}
+
+function render() {
+  document.querySelectorAll(".tab").forEach((button) => button.classList.toggle("on", button.dataset.tab === tab));
+  $("search").hidden = tab !== "kylen";
+  $("chips").hidden = tab !== "kylen";
+  $("page-title").textContent = { kylen: "Kylen", recept: "Recept", inkop: "Inköpslista" }[tab];
+  $("add-btn").hidden = tab === "inkop";
+  $("add-btn").textContent = tab === "recept" ? "+ Nytt recept" : "+ Ny vara";
+  if (tab === "kylen") renderFridge();
+  else if (tab === "recept") renderRecipes();
+  else renderShopping();
+  const { groups } = shoppingList();
+  const open = groups.reduce((sum, g) => sum + g.rows.filter((r) => !checked.has(r.key)).length, 0);
+  $("shop-count").textContent = open ? `(${open})` : "";
   fillDatalists();
 }
 
+document.querySelectorAll(".tab").forEach((button) => {
+  button.onclick = () => { tab = button.dataset.tab; render(); window.scrollTo(0, 0); };
+});
 $("search").oninput = (event) => { query = event.target.value; render(); };
+
+// ---------- Val av recept och inköpslista ----------
+function pruneChecked() {
+  const keys = new Set(shoppingList().groups.flatMap((g) => g.rows.map((r) => r.key)));
+  checked = new Set([...checked].filter((key) => keys.has(key)));
+  saveChecked();
+}
+
+function toggleRecipe(recipe) {
+  if (selected.has(recipe.id)) selected.delete(recipe.id); else selected.add(recipe.id);
+  saveSelected();
+  pruneChecked();
+  render();
+}
+
+function clearSelection() {
+  selected = new Set();
+  checked = new Set();
+  saveSelected();
+  saveChecked();
+  render();
+}
+
+function toggleChecked(key) {
+  if (checked.has(key)) checked.delete(key); else checked.add(key);
+  saveChecked();
+  render();
+}
+
+// Efter inköp: lägg de avbockade varorna i kylen. Då räknas de som hemma och försvinner från listan.
+async function stockChecked() {
+  const rows = shoppingList().groups.flatMap((g) => g.rows).filter((r) => checked.has(r.key));
+  if (!rows.length) return toast("Bocka av det du har köpt först.");
+  const created = [];
+  const changed = [];
+  for (const entry of rows) {
+    const amount = parseAmount(entry.amount);
+    const countLike = Boolean(amount) && !amount.approx && COUNT_UNITS.includes(amount.unit.toLowerCase());
+    const n = countLike ? amount.n : 1;
+    const names = new Set(matchedNames({ name: entry.name }));
+    const existing = items.find((item) => names.has(keyOf(item.name)));
+    if (existing) {
+      changed.push({ ...existing });
+      existing.qty = Math.round((existing.qty + n) * 100) / 100;
+      await persist(existing);
+    } else {
+      const item = { name: entry.name, qty: n, unit: countLike ? amount.unit.toLowerCase() : "förp",
+        zone: ZONE_FOR_CATEGORY[rows.find((r) => r.key === entry.key).category] || "Övrigt",
+        note: countLike ? "" : entry.amount };
+      items.push(item);
+      await persist(item);
+      created.push(item);
+    }
+  }
+  rows.forEach((entry) => checked.delete(entry.key));
+  saveChecked();
+  render();
+  toast(`Lade ${rows.length} varor i kylen.`, async () => {
+    for (const item of created) await removeItem(item, false);
+    for (const before of changed) await restore(before);
+  });
+}
+
+async function shareList() {
+  const lines = ["Inköpslista"];
+  for (const group of shoppingList().groups) {
+    const rows = group.rows.filter((r) => !checked.has(r.key));
+    if (!rows.length) continue;
+    lines.push("", group.category, ...rows.map((r) => `- ${r.name}${r.amount ? ` ${r.amount}` : ""}`));
+  }
+  const text = lines.join("\n");
+  try {
+    if (navigator.share) { await navigator.share({ title: "Inköpslista", text }); return; }
+  } catch (error) {
+    if (error && error.name === "AbortError") return;
+  }
+  try {
+    await navigator.clipboard.writeText(text);
+    toast("Listan kopierades.");
+  } catch {
+    toast("Kunde inte kopiera listan.");
+  }
+}
+
+// ---------- Koppla ingrediens till vara ----------
+function openLink(ingredient) {
+  linkTarget = ingredient;
+  const link = links[keyOf(ingredient.name)];
+  linkChoice = new Set(link && link.always ? [] : matchedNames(ingredient));
+  $("link-title").textContent = ingredient.name;
+  $("link-always").checked = Boolean(link && link.always);
+  $("link-search").value = "";
+  renderLinkOptions();
+  $("link-dialog").showModal();
+}
+
+function renderLinkOptions() {
+  const needle = $("link-search").value.trim().toLocaleLowerCase("sv");
+  const names = new Map();
+  items.forEach((item) => { if (!names.has(keyOf(item.name))) names.set(keyOf(item.name), item.name); });
+  const options = [...names.entries()]
+    .filter(([key, name]) => !needle || key.includes(needle) || linkChoice.has(key))
+    .sort((a, b) => collator.compare(a[1], b[1]))
+    .map(([key, name]) => {
+      const box = el("input", { type: "checkbox", checked: linkChoice.has(key) });
+      box.onchange = () => { if (box.checked) linkChoice.add(key); else linkChoice.delete(key); };
+      return el("label", { className: "check option" }, box, name);
+    });
+  $("link-options").replaceChildren(...(options.length ? options : [el("p", { className: "muted", textContent: "Inga varor hittades." })]));
+}
+
+$("link-search").oninput = renderLinkOptions;
+$("link-cancel").onclick = () => $("link-dialog").close();
+$("link-auto").onclick = async () => {
+  delete links[keyOf(linkTarget.name)];
+  $("link-dialog").close();
+  await saveLinks();
+  pruneChecked();
+  render();
+};
+$("link-save").onclick = async () => {
+  links[keyOf(linkTarget.name)] = $("link-always").checked ? { always: true } : { names: [...linkChoice] };
+  $("link-dialog").close();
+  await saveLinks();
+  pruneChecked();
+  render();
+};
 
 // ---------- Redigera / ny vara ----------
 function openEdit(item) {
@@ -282,7 +646,96 @@ $("edit-delete").onclick = async () => {
   $("edit-dialog").close();
   if (editing) await removeItem(editing);
 };
-$("add-btn").onclick = () => openEdit(null);
+$("add-btn").onclick = () => (tab === "recept" ? openRecipe(null) : openEdit(null));
+
+// ---------- Redigera / nytt recept ----------
+function parseIngredientLines(text) {
+  const parsed = [];
+  const bad = [];
+  text.split(/\r?\n/).forEach((line, index) => {
+    if (!line.trim()) return;
+    // Tabb, | eller ; som skiljetecken, så att rader kan klistras in direkt från Excel.
+    const parts = line.split(/\t|\||;/).map((part) => part.trim());
+    if (!parts[0]) { bad.push(index + 1); return; }
+    parsed.push({ name: parts[0].slice(0, 100), amount: (parts[1] || "").slice(0, 40), category: (parts[2] || "").slice(0, 40) });
+  });
+  return { parsed, bad };
+}
+
+function openRecipe(recipe) {
+  editingRecipe = recipe;
+  $("recipe-title").textContent = recipe ? "Ändra recept" : "Nytt recept";
+  $("r-name").value = recipe ? recipe.name : "";
+  $("r-ingredients").value = recipe
+    ? recipe.ingredients.map((i) => [i.name, i.amount, i.category].join(" | ")).join("\n") : "";
+  $("recipe-delete").hidden = !recipe;
+  $("recipe-error").hidden = true;
+  $("recipe-dialog").showModal();
+  if (!recipe) $("r-name").focus();
+}
+
+function recipeError(text) {
+  $("recipe-error").textContent = text;
+  $("recipe-error").hidden = false;
+}
+
+async function persistRecipe(recipe) {
+  try {
+    recipe.id = await putIn("recipes", recipe);
+  } catch (error) {
+    toast(`Kunde inte spara: ${error.message}`);
+    recipes = await getAll("recipes");
+    render();
+  }
+}
+
+async function restoreRecipe(before) {
+  const index = recipes.findIndex((r) => r.id === before.id);
+  if (index >= 0) recipes[index] = before; else recipes.push(before);
+  pruneChecked();
+  render();
+  await persistRecipe(before);
+}
+
+$("recipe-form").onsubmit = async (event) => {
+  event.preventDefault();
+  const name = $("r-name").value.trim().replace(/\s+/g, " ");
+  const { parsed, bad } = parseIngredientLines($("r-ingredients").value);
+  if (!name) return recipeError("Receptet måste ha ett namn.");
+  if (bad.length) return recipeError(`Rad ${bad.join(", ")} saknar ingrediens.`);
+  if (!parsed.length) return recipeError("Lägg till minst en ingrediens.");
+  $("recipe-dialog").close();
+  if (editingRecipe) {
+    const before = JSON.parse(JSON.stringify(editingRecipe));
+    editingRecipe.name = name.slice(0, 120);
+    editingRecipe.ingredients = parsed;
+    pruneChecked();
+    render();
+    await persistRecipe(editingRecipe);
+    toast(`Sparade ${name}`, () => restoreRecipe(before));
+  } else {
+    const recipe = { name: name.slice(0, 120), ingredients: parsed };
+    recipes.push(recipe);
+    await persistRecipe(recipe);
+    render();
+    toast(`Lade till ${name}`);
+  }
+};
+
+$("recipe-cancel").onclick = () => $("recipe-dialog").close();
+$("recipe-delete").onclick = async () => {
+  $("recipe-dialog").close();
+  if (!editingRecipe) return;
+  const gone = JSON.parse(JSON.stringify(editingRecipe));
+  recipes = recipes.filter((r) => r.id !== gone.id);
+  selected.delete(gone.id);
+  expanded.delete(gone.id);
+  saveSelected();
+  pruneChecked();
+  render();
+  try { await deleteIn("recipes", gone.id); } catch (error) { toast(`Kunde inte ta bort: ${error.message}`); return; }
+  toast(`Tog bort ${gone.name}`, () => restoreRecipe(gone));
+};
 
 // ---------- Säkerhetskopia, export och import ----------
 function download(filename, type, text) {
@@ -296,8 +749,10 @@ function download(filename, type, text) {
 
 async function exportBackup() {
   const payload = {
-    app: "smart-fridge-tablet", version: 1, exportedAt: new Date().toISOString(),
+    app: "smart-fridge-tablet", version: 2, exportedAt: new Date().toISOString(),
     items: items.map(({ name, qty, unit, zone, note }) => ({ name, qty, unit, zone, note })),
+    recipes: recipes.map(({ name, ingredients }) => ({ name, ingredients })),
+    links,
   };
   download(`kyl-backup-${today()}.json`, "application/json", JSON.stringify(payload, null, 2));
   await metaSet("lastBackup", Date.now());
@@ -319,22 +774,48 @@ function exportCsv() {
   download(`kyl-${today()}.csv`, "text/csv;charset=utf-8", "﻿" + lines.join("\r\n"));
 }
 
+const text = (value, max, fallback = "") =>
+  typeof value === "string" && value.trim() ? value.trim().replace(/\s+/g, " ").slice(0, max) : fallback;
+
 function cleanImported(list) {
   const clean = [];
   let skipped = 0;
   for (const raw of list) {
-    const name = raw && typeof raw.name === "string" ? raw.name.trim().replace(/\s+/g, " ").slice(0, 100) : "";
+    const name = raw && typeof raw.name === "string" ? text(raw.name, 100) : "";
     const qty = raw ? raw.qty : undefined;
     if (!name || typeof qty !== "number" || !Number.isFinite(qty) || qty < 0 || qty > MAX_QTY) {
       skipped++;
       continue;
     }
-    const text = (value, max, fallback) =>
-      typeof value === "string" && value.trim() ? value.trim().slice(0, max) : fallback;
     clean.push({ name, qty: Math.round(qty * 100) / 100, unit: text(raw.unit, 20, "st"),
-      zone: text(raw.zone, 50, "Övrigt"), note: text(raw.note, 200, ""), updatedAt: Date.now() });
+      zone: text(raw.zone, 50, "Övrigt"), note: text(raw.note, 200), updatedAt: Date.now() });
   }
   return { clean, skipped };
+}
+
+function cleanRecipes(list) {
+  const clean = [];
+  for (const raw of list) {
+    const name = raw ? text(raw.name, 120) : "";
+    const ingredients = raw && Array.isArray(raw.ingredients) ? raw.ingredients
+      .filter((i) => i && text(i.name, 100))
+      .map((i) => ({ name: text(i.name, 100), amount: text(i.amount, 40), category: text(i.category, 40) })) : [];
+    if (name && ingredients.length) clean.push({ name, ingredients });
+  }
+  return clean;
+}
+
+function cleanLinks(raw) {
+  const clean = {};
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return clean;
+  for (const [key, value] of Object.entries(raw)) {
+    if (!value || typeof value !== "object" || !key.trim()) continue;
+    if (value.always === true) clean[keyOf(key)] = { always: true };
+    else if (Array.isArray(value.names)) {
+      clean[keyOf(key)] = { names: value.names.filter((n) => typeof n === "string").map(keyOf) };
+    }
+  }
+  return clean;
 }
 
 async function importFile(file) {
@@ -344,27 +825,46 @@ async function importFile(file) {
   } catch {
     return toast("Filen kunde inte läsas. Välj en JSON-fil.");
   }
-  const list = Array.isArray(parsed) ? parsed : parsed && parsed.items;
-  if (!Array.isArray(list)) return toast("Filen innehåller ingen varulista.");
-  const { clean, skipped } = cleanImported(list);
-  if (!clean.length) return toast("Inga giltiga varor hittades i filen.");
-  if (items.length && !confirm(`Ersätta de ${items.length} varor som finns nu med ${clean.length} från filen?`)) return;
+  const object = parsed && typeof parsed === "object" ? parsed : {};
+  const itemList = Array.isArray(parsed) ? parsed : object.items;
+  const imported = Array.isArray(itemList) ? cleanImported(itemList) : null;
+  const newRecipes = Array.isArray(object.recipes) ? cleanRecipes(object.recipes) : null;
+  const doItems = imported && imported.clean.length > 0;
+  const doRecipes = newRecipes && newRecipes.length > 0;
+  if (!doItems && !doRecipes) return toast("Inga giltiga varor eller recept hittades i filen.");
+
+  const replaced = [];
+  if (doItems && items.length) replaced.push(`${items.length} varor med ${imported.clean.length}`);
+  if (doRecipes && recipes.length) replaced.push(`${recipes.length} recept med ${newRecipes.length}`);
+  if (replaced.length && !confirm(`Ersätta ${replaced.join(" och ")} från filen?`)) return;
+
   try {
-    await dbReplaceAll(clean);
-    items = await dbAll();
+    if (doItems) { await replaceIn("items", imported.clean); items = await getAll("items"); }
+    if (doRecipes) {
+      await replaceIn("recipes", newRecipes);
+      recipes = await getAll("recipes");
+      selected = new Set();
+      checked = new Set();
+      expanded = new Set();
+      await Promise.all([saveSelected(), saveChecked()]);
+    }
+    if (object.links) { links = cleanLinks(object.links); await saveLinks(); }
   } catch (error) {
     return toast(`Importen misslyckades: ${error.message}`);
   }
   filter = "alla";
   render();
   checkBackup();
-  toast(`Importerade ${clean.length} varor${skipped ? ` (${skipped} hoppades över)` : ""}.`);
+  const done = [];
+  if (doItems) done.push(`${imported.clean.length} varor${imported.skipped ? ` (${imported.skipped} hoppades över)` : ""}`);
+  if (doRecipes) done.push(`${newRecipes.length} recept`);
+  toast(`Importerade ${done.join(" och ")}.`);
 }
 
 async function checkBackup() {
   let last = 0;
   try { last = (await metaGet("lastBackup")) || 0; } catch { /* visa bannern ändå */ }
-  $("backup-banner").hidden = !(items.length && Date.now() - last > BACKUP_DAYS * 864e5);
+  $("backup-banner").hidden = !((items.length || recipes.length) && Date.now() - last > BACKUP_DAYS * 864e5);
 }
 
 $("banner-export").onclick = exportBackup;
@@ -401,7 +901,7 @@ $("m-import").onclick = () => { $("menu-dialog").close(); $("import-file").click
 $("m-wake").onchange = async (event) => {
   wantWake = event.target.checked;
   await setWake(wantWake);
-  try { await metaSet("wake", wantWake); } catch { /* ignoreras */ }
+  await saveMeta("wake", wantWake);
 };
 $("import-file").onchange = async (event) => {
   const file = event.target.files[0];
@@ -413,12 +913,19 @@ $("import-file").onchange = async (event) => {
 (async function init() {
   try {
     db = await openDb();
-    items = await dbAll();
+    items = await getAll("items");
+    recipes = await getAll("recipes");
   } catch (error) {
     $("list").textContent = `Kunde inte öppna databasen på den här enheten: ${error.message}`;
     return;
   }
-  try { wantWake = Boolean(await metaGet("wake")); } catch { /* ignoreras */ }
+  try {
+    wantWake = Boolean(await metaGet("wake"));
+    links = cleanLinks(await metaGet("links"));
+    const ids = new Set(recipes.map((r) => r.id));
+    selected = new Set(((await metaGet("selected")) || []).filter((id) => ids.has(id)));
+    checked = new Set((await metaGet("checked")) || []);
+  } catch { /* börja om med tomma val */ }
   if (wantWake) setWake(true);
   render();
   checkBackup();

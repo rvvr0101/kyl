@@ -13,10 +13,15 @@
 <body>
 <header>
   <div class="top">
-    <div class="title"><h1>Kylen</h1><p id="summary"></p></div>
+    <div class="title"><h1 id="page-title">Kylen</h1><p id="summary"></p></div>
     <input id="search" type="search" placeholder="Sök vara…" aria-label="Sök vara" autocomplete="off">
     <button id="menu-btn" class="icon" type="button" aria-label="Meny">⋮</button>
   </div>
+  <nav id="tabs" aria-label="Vy">
+    <button type="button" class="tab on" data-tab="kylen">Kylen</button>
+    <button type="button" class="tab" data-tab="recept">Recept</button>
+    <button type="button" class="tab" data-tab="inkop">Inköpslista <span id="shop-count"></span></button>
+  </nav>
   <nav id="chips" aria-label="Filtrera på plats"></nav>
 </header>
 
@@ -50,6 +55,36 @@
       <button id="edit-delete" type="button" class="danger">Ta bort</button>
     </div>
   </form>
+</dialog>
+
+<dialog id="recipe-dialog">
+  <form id="recipe-form" novalidate>
+    <h2 id="recipe-title">Nytt recept</h2>
+    <label>Receptnamn <input id="r-name" required maxlength="120" autocomplete="off"></label>
+    <label>Ingredienser, en per rad: Ingrediens | Mängd | Kategori
+      <textarea id="r-ingredients" rows="9" placeholder="Kycklingfilé | 300 g | Kött &amp; Fågel&#10;Sojasås | 1 skvätt | Såser"></textarea>
+    </label>
+    <p class="muted">Du kan klistra in rader direkt från Excel.</p>
+    <p id="recipe-error" class="error" hidden></p>
+    <div class="buttons">
+      <button type="submit">Spara</button>
+      <button id="recipe-cancel" type="button" class="secondary">Avbryt</button>
+      <button id="recipe-delete" type="button" class="danger">Ta bort</button>
+    </div>
+  </form>
+</dialog>
+
+<dialog id="link-dialog">
+  <h2 id="link-title"></h2>
+  <p class="muted">Välj vilka varor i kylen som motsvarar ingrediensen. Valet sparas.</p>
+  <input id="link-search" type="search" placeholder="Sök vara…" aria-label="Sök vara" autocomplete="off">
+  <div id="link-options"></div>
+  <label class="check"><input id="link-always" type="checkbox"> Alltid hemma (visa aldrig som saknad)</label>
+  <div class="buttons">
+    <button id="link-save" type="button">Spara</button>
+    <button id="link-auto" type="button" class="secondary">Automatisk</button>
+    <button id="link-cancel" type="button" class="secondary">Avbryt</button>
+  </div>
 </dialog>
 
 <dialog id="menu-dialog">

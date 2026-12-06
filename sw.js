@@ -1,5 +1,5 @@
 // Gör att appen startar och fungerar utan internet.
-const CACHE = "smart-fridge-v1";
+const CACHE = "smart-fridge-v2";
 const FILES = ["./", "index.html", "app.js", "style.css", "manifest.webmanifest", "icon-192.png", "icon-512.png"];
 
 self.addEventListener("install", (event) => {

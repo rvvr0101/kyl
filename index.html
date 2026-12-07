@@ -87,12 +87,32 @@
   </div>
 </dialog>
 
+<dialog id="recipe-import-dialog">
+  <h2>Importera recept</h2>
+  <label>Receptlänk (URL) <input id="recipe-import-url" type="url" inputmode="url" placeholder="https://…" autocomplete="url"></label>
+  <div class="buttons"><button id="recipe-import-fetch" type="button">Hämta från URL</button></div>
+  <p class="muted">Om webbplatsen blockerar hämtning kan du klistra in receptet direkt nedan.</p>
+  <label>Recepttext <textarea id="recipe-import-text" rows="9" placeholder="Receptnamn
+Ingredienser
+…
+Gör så här
+…"></textarea></label>
+  <p id="recipe-import-error" class="error" hidden></p>
+  <div class="buttons">
+    <button id="recipe-import-parse" type="button">Tolka text och granska</button>
+    <button id="recipe-import-cancel" type="button" class="secondary">Avbryt</button>
+  </div>
+</dialog>
+
 <dialog id="recipe-dialog">
   <form id="recipe-form" novalidate>
     <h2 id="recipe-title">Nytt recept</h2>
     <label>Receptnamn <input id="r-name" required maxlength="120" autocomplete="off"></label>
     <label>Ingredienser, en per rad: Ingrediens | Mängd | Kategori
       <textarea id="r-ingredients" rows="9" placeholder="Kycklingfilé | 300 g | Kött &amp; Fågel&#10;Sojasås | 1 skvätt | Såser"></textarea>
+    </label>
+    <label>Instruktioner / tillagning (valfritt)
+      <textarea id="r-instructions" rows="5" placeholder="Beskriv hur receptet tillagas…"></textarea>
     </label>
     <p class="muted">Du kan klistra in rader direkt från Excel.</p>
     <p id="recipe-error" class="error" hidden></p>
@@ -165,6 +185,7 @@
 <script src="cloud.js"></script>
 <script src="logic.js"></script>
 <script src="scanner.js"></script>
+<script src="recipe-import.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

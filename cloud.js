@@ -61,7 +61,11 @@ async function createCloud(config, hooks) {
     const sources = Object.values(status);
     hooks.onData({ items: cache.items, recipes: cache.recipes, links: cache.links,
       selected: cache.selected, checked: cache.checked, meals: cache.meals, shopping: cache.shopping });
-    hooks.onStatus({ pending: sources.some((s) => s.pending), fromCache: sources.length < 6 || sources.some((s) => s.fromCache) });
+    // Kylen och recepten är huvuddata. En metadatauppdatering från en sekundär
+    // samling (t.ex. shared-state) ska inte hålla statusen på "ansluter" för evigt.
+    const primaryReady = Boolean(status.items && status.recipes);
+    const primaryFromCache = !primaryReady || status.items.fromCache || status.recipes.fromCache;
+    hooks.onStatus({ pending: sources.some((s) => s.pending), fromCache: primaryFromCache });
     if (!emptyReported && status.items && status.recipes && !status.items.fromCache && !status.recipes.fromCache
         && !cache.items.length && !cache.recipes.length) {
       emptyReported = true;

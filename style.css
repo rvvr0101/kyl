@@ -128,3 +128,9 @@ label select { display: block; width: 100%; margin-top: 4px; font: inherit; font
 #scan-code { flex: 1; min-width: 0; font: inherit; padding: 12px; border-radius: 10px; border: 1px solid var(--line); background: var(--bg); color: var(--text); }
 .scan-product { padding: 12px; border: 1px solid var(--line); border-radius: 12px; background: var(--bg); }
 @media (max-width: 520px) { #scan-btn { font-size: .85rem; } }
+
+.recipe-tools { margin: 8px 0 12px; }
+.recipe-instructions { padding: 12px 14px; border-top: 1px solid var(--line); }
+.recipe-instructions p { white-space: pre-line; margin: 6px 0 0; }
+#recipe-import-dialog { width: min(620px, calc(100% - 24px)); }
+#recipe-import-url { display: block; width: 100%; margin-top: 4px; font: inherit; font-size: 1rem; padding: 12px; border-radius: 10px; border: 1px solid var(--line); background: var(--bg); color: var(--text); }

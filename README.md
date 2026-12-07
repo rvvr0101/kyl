@@ -101,3 +101,10 @@ Menynamnen i Firebase kan skilja sig något från beskrivningen ovan.
 - Första starten på varje enhet kräver internet, eftersom Firebase-biblioteken hämtas då. Därefter startar appen även offline.
 - Logga ut finns i menyn. Säkerhetskopior (JSON) fungerar fortfarande om du vill ha en egen kopia.
 - Slutar du använda molnet, töm fälten i `firebase-config.js` så körs appen lokalt igen (med den lokala kopia som fanns på enheten).
+
+
+## Receptimport
+
+Under fliken **Recept** kan du importera recept från inklistrad text eller en webbadress. Textimporten försöker känna igen rubriker för ingredienser och tillagning. URL-importen läser i första hand Schema.org `Recipe` i JSON-LD. Importerade uppgifter öppnas i det vanliga receptformuläret så att namn, ingredienser och instruktioner kan granskas och ändras innan sparning.
+
+URL-import görs direkt från webbläsaren. Vissa webbplatser blockerar sådana anrop med CORS eller kräver JavaScript/inloggning. I de fallen visas ett begripligt fel och recepttexten kan klistras in manuellt. Ingen extern proxy används.

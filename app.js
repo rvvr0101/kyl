@@ -377,8 +377,10 @@ function recipeCard(recipe) {
     el("span", { className: "chev", textContent: open ? "▴" : "▾" }));
   const card = el("article", { className: "recipe" + (picked ? " picked" : "") }, head);
   if (open) {
-    card.append(el("div", { className: "ingredients" }, ...recipe.ingredients.map(ingredientRow)),
-      el("div", { className: "buttons pad" },
+    card.append(el("div", { className: "ingredients" }, ...recipe.ingredients.map(ingredientRow)));
+    if (recipe.instructions) card.append(el("div", { className: "recipe-instructions" },
+      el("strong", { textContent: "Gör så här" }), el("p", { textContent: recipe.instructions })));
+    card.append(el("div", { className: "buttons pad" },
         el("button", { type: "button", textContent: "Planera", onclick: () => openPlan(recipe) }),
         el("button", { type: "button", className: "secondary", textContent: "Ändra recept", onclick: () => openRecipe(recipe) })));
   }
@@ -389,12 +391,14 @@ function renderRecipes() {
   $("summary").textContent = "";
   const parts = [];
   const all = sortedRecipes();
+  parts.push(el("div", { className: "buttons recipe-tools" },
+    el("button", { type: "button", textContent: "Importera recept", onclick: openRecipeImport }),
+    el("button", { type: "button", className: "secondary", textContent: "Nytt recept", onclick: () => openRecipe(null) })));
   if (!all.length) {
     parts.push(el("div", { className: "empty-state" },
       el("p", { textContent: "Inga recept än." }),
       el("div", { className: "buttons" },
-        el("button", { type: "button", textContent: "Importera från fil", onclick: () => $("import-file").click() }),
-        el("button", { type: "button", className: "secondary", textContent: "Nytt recept", onclick: () => openRecipe(null) }))));
+        el("button", { type: "button", className: "secondary", textContent: "Importera från fil", onclick: () => $("import-file").click() }))));
     $("list").replaceChildren(...parts);
     return;
   }
@@ -947,6 +951,7 @@ function openRecipe(recipe) {
   $("r-name").value = recipe ? recipe.name : "";
   $("r-ingredients").value = recipe
     ? recipe.ingredients.map((i) => [i.name, i.amount, i.category].join(" | ")).join("\n") : "";
+  $("r-instructions").value = recipe ? (recipe.instructions || "") : "";
   $("recipe-delete").hidden = !recipe;
   $("recipe-error").hidden = true;
   $("recipe-dialog").showModal();
@@ -976,6 +981,43 @@ async function restoreRecipe(before) {
   await persistRecipe(before);
 }
 
+function openRecipeImport() {
+  $("recipe-import-url").value = "";
+  $("recipe-import-text").value = "";
+  $("recipe-import-error").hidden = true;
+  $("recipe-import-dialog").showModal();
+}
+
+function showRecipeImportError(message) {
+  $("recipe-import-error").textContent = message;
+  $("recipe-import-error").hidden = false;
+}
+
+function reviewImportedRecipe(recipe) {
+  if (!recipe || !recipe.ingredients || !recipe.ingredients.length) return showRecipeImportError("Importen innehöll inga ingredienser.");
+  $("recipe-import-dialog").close();
+  openRecipe(null);
+  $("r-name").value = recipe.name || "Importerat recept";
+  $("r-ingredients").value = recipe.ingredients.map((ingredient) =>
+    [ingredient.name, ingredient.amount || "", ingredient.category || ""].join(" | ")).join("\n");
+  $("r-instructions").value = recipe.instructions || "";
+  if (recipe.sourceUrl) toast("Receptet hämtades. Kontrollera uppgifterna innan du sparar.");
+}
+
+$("recipe-import-fetch").onclick = async () => {
+  const button = $("recipe-import-fetch");
+  button.disabled = true;
+  $("recipe-import-error").hidden = true;
+  try { reviewImportedRecipe(await RecipeImport.importUrl($("recipe-import-url").value)); }
+  catch (error) { showRecipeImportError(error.message || "Kunde inte importera receptet."); }
+  finally { button.disabled = false; }
+};
+$("recipe-import-parse").onclick = () => {
+  try { $("recipe-import-error").hidden = true; reviewImportedRecipe(RecipeImport.parseText($("recipe-import-text").value)); }
+  catch (error) { showRecipeImportError(error.message || "Kunde inte tolka recepttexten."); }
+};
+$("recipe-import-cancel").onclick = () => $("recipe-import-dialog").close();
+
 $("recipe-form").onsubmit = async (event) => {
   event.preventDefault();
   const name = $("r-name").value.trim().replace(/\s+/g, " ");
@@ -988,12 +1030,13 @@ $("recipe-form").onsubmit = async (event) => {
     const before = JSON.parse(JSON.stringify(editingRecipe));
     editingRecipe.name = name.slice(0, 120);
     editingRecipe.ingredients = parsed;
+    editingRecipe.instructions = $("r-instructions").value.trim();
     pruneChecked();
     render();
     await persistRecipe(editingRecipe);
     toast(`Sparade ${name}`, () => restoreRecipe(before));
   } else {
-    const recipe = { name: name.slice(0, 120), ingredients: parsed };
+    const recipe = { name: name.slice(0, 120), ingredients: parsed, instructions: $("r-instructions").value.trim() };
     recipes.push(recipe);
     await persistRecipe(recipe);
     render();

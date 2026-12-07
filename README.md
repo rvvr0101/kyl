@@ -1,13 +1,12 @@
-# Smart Fridge – surfplatteappen
+# Smart Fridge – mobilappen
 
-En liten app som körs helt på surfplattan. Varorna sparas i surfplattans egen databas,
-så den fungerar utan dator, utan internet och utan konto.
+Smart Fridge är en mobilanpassad PWA för lager, recept, veckoplanering och inköpslista. Den är byggd för telefoner och kan installeras från webbläsaren. Med Firebase aktiverat synkas data mellan inloggade enheter; lokal lagring används som cache och reserv.
 
 ## Lägg upp appen (görs en gång)
 
 Android kräver en säker adress (https) för att installera en sådan här app. Själva
 appfilerna läggs därför på en gratis webbplats. **Dina varor skickas aldrig dit**,
-de finns bara på surfplattan. Ladda inte upp `fridge-seed.json` dit.
+de ingår inte i webbpubliceringen. Ladda inte upp `fridge-seed.json` dit.
 
 Alternativ GitHub Pages:
 1. Skapa ett gratis konto på github.com och välj New repository (Public), till exempel `kyl`.
@@ -17,10 +16,10 @@ Alternativ GitHub Pages:
 
 (Netlify Drop eller Cloudflare Pages fungerar på samma sätt: ladda upp mappen.)
 
-## På surfplattan
+## På telefonen
 1. Öppna adressen i Chrome.
 2. Chrome-menyn (tre prickar) > Installera app / Lägg till på startskärmen.
-3. Skicka `fridge-seed.json` till surfplattan (mejl, Google Drive eller USB).
+3. Skicka `fridge-seed.json` till telefonen (mejl, Google Drive eller USB).
 4. Öppna appen > menyn (tre prickar) > Importera från fil > välj `fridge-seed.json`.
 
 ## Använda
@@ -69,14 +68,14 @@ Logiken (matchning, mängder, veckodatum) ligger i `logic.js` och testas med `no
 - Streckkod: kameraskanning kräver en webbläsare med `BarcodeDetector`, kameraåtkomst och HTTPS. Om kameraskanning inte stöds kan streckkoden skrivas manuellt. Produktuppslagningen kräver internet och använder Open Food Facts; databasen innehåller inte alla produkter.
 
 ## Viktigt
-- Datan finns bara på surfplattan. Spara en säkerhetskopia (JSON) ibland, appen påminner efter 14 dagar.
+- Datan finns bara på telefonen. Spara en säkerhetskopia (JSON) ibland, appen påminner efter 14 dagar.
 - Rensas webbläsarens data för sidan försvinner varorna. Återställ då från säkerhetskopian.
-- Uppdatera appen genom att ladda upp nya filer på samma ställe. Surfplattan hämtar dem när den är online.
+- Uppdatera appen genom att ladda upp nya filer på samma ställe. Telefonen hämtar dem när den är online.
 
 ## Delad lista mellan flera enheter (Firebase)
 
 Utan inställningar körs appen bara lokalt. Med Firebase delas varor, recept, receptval och inköpslista mellan alla som
-har ett konto, till exempel surfplattan hemma och en telefon på jobbet. Ändringar syns direkt, och appen fungerar
+har ett konto, till exempel telefonen hemma och en telefon på jobbet. Ändringar syns direkt, och appen fungerar
 offline och skickar ändringarna när den är online igen. Antal ändras som skillnader, så två personer som tar samma
 vara samtidigt räknas båda. Datan lagras hos Google (Firebase). Gratisnivån (Spark) är mer än tillräcklig för två personer,
 men kontrollera gärna aktuella gränser i konsolen.
@@ -92,7 +91,7 @@ men kontrollera gärna aktuella gränser i konsolen.
    till filen `firebase-config.js`. Värdena är inte hemliga.
 6. Ladda upp de uppdaterade filerna på GitHub (samma ställe som tidigare). Lägg också till `DITTANVÄNDARNAMN.github.io` under
    Authentication > Settings > Authorized domains.
-7. Öppna appen på surfplattan och telefonen och logga in. Första gången på en enhet som redan har lokal data frågar appen om den ska laddas upp till molnet.
+7. Öppna appen på telefonen och telefonen och logga in. Första gången på en enhet som redan har lokal data frågar appen om den ska laddas upp till molnet.
    Annars importerar du `fridge-seed.json`.
 
 Menynamnen i Firebase kan skilja sig något från beskrivningen ovan.
@@ -100,7 +99,7 @@ Menynamnen i Firebase kan skilja sig något från beskrivningen ovan.
 ### Bra att veta
 - Första starten på varje enhet kräver internet, eftersom Firebase-biblioteken hämtas då. Därefter startar appen även offline.
 - Logga ut finns i menyn. Säkerhetskopior (JSON) fungerar fortfarande om du vill ha en egen kopia.
-- Slutar du använda molnet, töm fälten i `firebase-config.js` så körs appen lokalt igen (med den lokala kopia som fanns på enheten).
+- Slutar du använda molnet, töm fälten i `firebase-config.js` så körs appen lokalt igen (med den lokala kopia som finns på enheten).
 
 
 ## Receptimport

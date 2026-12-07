@@ -10,6 +10,9 @@
     if (!nonEmpty.length) throw new Error("Klistra in ett recept först.");
 
     let name = "";
+    let servings = "";
+    let prepTime = "";
+    let cookTime = "";
     let ingredientLines = [];
     let instructionLines = [];
     let section = "";
@@ -22,6 +25,12 @@
       if (!line) continue;
       if (isIngredientHeading.test(line)) { section = "ingredients"; continue; }
       if (isInstructionHeading.test(line)) { section = "instructions"; continue; }
+      const servingMatch = line.match(/^(?:portioner?|servings?)\s*:?\s*(.+)$/i);
+      if (servingMatch) { servings = clean(servingMatch[1]); continue; }
+      const prepMatch = line.match(/^(?:förberedelsetid|prep(?:aration)? time)\s*:?\s*(.+)$/i);
+      if (prepMatch) { prepTime = clean(prepMatch[1]); continue; }
+      const cookMatch = line.match(/^(?:tillagningstid|koktid|cook time)\s*:?\s*(.+)$/i);
+      if (cookMatch) { cookTime = clean(cookMatch[1]); continue; }
       if (isOtherHeading.test(line)) continue;
       if (!name && !section && line.length <= 120 && !/[.!?]$/.test(line)) { name = clean(line); continue; }
       if (section === "ingredients") ingredientLines.push(stripBullet(line));
@@ -40,7 +49,7 @@
     }).filter((item) => item.name).slice(0, 150);
 
     if (!ingredients.length) throw new Error("Jag hittade inga ingredienser. Kontrollera texten eller skriv ingredienserna en per rad.");
-    return { name: name || "Importerat recept", ingredients, instructions: instructionLines.join("\n") };
+    return { name: name || "Importerat recept", ingredients, instructions: instructionLines.join("\n"), servings, prepTime, cookTime };
   }
 
   function flattenRecipe(value) {
@@ -51,6 +60,27 @@
     const found = own ? [value] : [];
     if (Array.isArray(value["@graph"])) found.push(...flattenRecipe(value["@graph"]));
     return found;
+  }
+
+  function durationLabel(value) {
+    const raw = clean(value);
+    if (!raw) return "";
+    const match = raw.match(/^P(?:(\d+)D)?(?:T(?:(\d+)H)?(?:(\d+)M)?)?$/i);
+    if (!match) return raw;
+    const parts = [];
+    if (match[1]) parts.push(`${match[1]} d`);
+    if (match[2]) parts.push(`${match[2]} tim`);
+    if (match[3]) parts.push(`${match[3]} min`);
+    return parts.join(" ");
+  }
+
+  function imageUrl(value) {
+    const candidate = Array.isArray(value) ? value[0] : value;
+    const raw = candidate && typeof candidate === "object" ? candidate.url || candidate.contentUrl : candidate;
+    try {
+      const url = new URL(String(raw || ""));
+      return ["http:", "https:"].includes(url.protocol) ? url.href : "";
+    } catch { return ""; }
   }
 
   function fromJsonLd(documentText) {
@@ -73,7 +103,13 @@
       if (step && Array.isArray(step.itemListElement)) return step.itemListElement.map((item) => clean(item.text || item.name)).filter(Boolean);
       return [];
     }).filter(Boolean).join("\n");
-    return { name: clean(recipe.name) || "Importerat recept", ingredients, instructions };
+    const yieldValue = Array.isArray(recipe.recipeYield) ? recipe.recipeYield[0] : recipe.recipeYield;
+    const servings = clean(yieldValue);
+    return {
+      name: clean(recipe.name) || "Importerat recept", ingredients, instructions,
+      servings, prepTime: durationLabel(recipe.prepTime), cookTime: durationLabel(recipe.cookTime),
+      image: imageUrl(recipe.image)
+    };
   }
 
   function validateUrl(value) {
@@ -110,7 +146,7 @@
     } finally { clearTimeout(timeout); }
   }
 
-  const api = { parseText, fromJsonLd, validateUrl, importUrl };
+  const api = { parseText, fromJsonLd, validateUrl, importUrl, imageUrl };
   root.RecipeImport = api;
   if (typeof module !== "undefined" && module.exports) module.exports = api;
 })(typeof window !== "undefined" ? window : globalThis);

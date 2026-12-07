@@ -53,7 +53,7 @@ const { fmt, keyOf, cleanLinks, parseAmount, combineAmounts } = Logic; // se log
 const today = () => new Date().toLocaleDateString("sv-SE");
 const collator = new Intl.Collator("sv", { numeric: true });
 
-// ---------- Databas (IndexedDB, ligger på surfplattan) ----------
+// ---------- Databas (IndexedDB, lokal lagring på enheten) ----------
 function request(req) {
   return new Promise((resolve, reject) => {
     req.onsuccess = () => resolve(req.result);
@@ -372,11 +372,18 @@ function recipeCard(recipe) {
     } },
       el("span", { className: "name", textContent: recipe.name }),
       el("span", { className: "sub" + (missing ? "" : " ok"),
-        textContent: missing ? `Saknar ${missing} av ${states.length}` : "Allt finns" }),
+        textContent: [missing ? `Saknar ${missing} av ${states.length}` : "Allt finns",
+          recipe.servings && `${recipe.servings} portioner`, recipe.prepTime && `Förbered ${recipe.prepTime}`,
+          recipe.cookTime && `Tillagning ${recipe.cookTime}`].filter(Boolean).join(" · ") }),
     ),
     el("span", { className: "chev", textContent: open ? "▴" : "▾" }));
   const card = el("article", { className: "recipe" + (picked ? " picked" : "") }, head);
   if (open) {
+    if (recipe.image) {
+      const image = el("img", { className: "recipe-image", src: recipe.image, alt: `Bild på ${recipe.name}`, loading: "lazy" });
+      image.onerror = () => image.remove();
+      card.append(image);
+    }
     card.append(el("div", { className: "ingredients" }, ...recipe.ingredients.map(ingredientRow)));
     if (recipe.instructions) card.append(el("div", { className: "recipe-instructions" },
       el("strong", { textContent: "Gör så här" }), el("p", { textContent: recipe.instructions })));
@@ -684,13 +691,17 @@ $("plan-form").onsubmit = async (event) => {
 $("plan-cancel").onclick = () => $("plan-dialog").close();
 
 function render() {
-  document.querySelectorAll(".tab").forEach((button) => button.classList.toggle("on", button.dataset.tab === tab));
+  document.querySelectorAll(".tab").forEach((button) => {
+    const active = button.dataset.tab === tab;
+    button.classList.toggle("on", active);
+    if (active) button.setAttribute("aria-current", "page"); else button.removeAttribute("aria-current");
+  });
   $("search").hidden = tab !== "kylen";
   $("chips").hidden = tab !== "kylen";
   $("place-chips").hidden = tab !== "kylen";
   $("scan-btn").hidden = tab !== "kylen";
   $("page-title").textContent = { kylen: "Kylen", recept: "Recept", vecka: "Veckomeny", inkop: "Inköpslista" }[tab];
-  $("add-btn").hidden = tab === "inkop";
+  $("add-btn").hidden = tab === "inkop" || tab === "recept";
   $("add-btn").textContent = { recept: "+ Nytt recept", vecka: "+ Planera måltid" }[tab] || "+ Ny vara";
   if (tab === "kylen") renderFridge();
   else if (tab === "recept") renderRecipes();
@@ -952,6 +963,11 @@ function openRecipe(recipe) {
   $("r-ingredients").value = recipe
     ? recipe.ingredients.map((i) => [i.name, i.amount, i.category].join(" | ")).join("\n") : "";
   $("r-instructions").value = recipe ? (recipe.instructions || "") : "";
+  $("r-servings").value = recipe ? (recipe.servings || "") : "";
+  $("r-prep-time").value = recipe ? (recipe.prepTime || "") : "";
+  $("r-cook-time").value = recipe ? (recipe.cookTime || "") : "";
+  $("r-image").value = recipe ? (recipe.image || "") : "";
+  $("r-source-url").value = recipe ? (recipe.sourceUrl || "") : "";
   $("recipe-delete").hidden = !recipe;
   $("recipe-error").hidden = true;
   $("recipe-dialog").showModal();
@@ -1001,6 +1017,11 @@ function reviewImportedRecipe(recipe) {
   $("r-ingredients").value = recipe.ingredients.map((ingredient) =>
     [ingredient.name, ingredient.amount || "", ingredient.category || ""].join(" | ")).join("\n");
   $("r-instructions").value = recipe.instructions || "";
+  $("r-servings").value = recipe.servings || "";
+  $("r-prep-time").value = recipe.prepTime || "";
+  $("r-cook-time").value = recipe.cookTime || "";
+  $("r-image").value = recipe.image || "";
+  $("r-source-url").value = recipe.sourceUrl || "";
   if (recipe.sourceUrl) toast("Receptet hämtades. Kontrollera uppgifterna innan du sparar.");
 }
 
@@ -1031,12 +1052,20 @@ $("recipe-form").onsubmit = async (event) => {
     editingRecipe.name = name.slice(0, 120);
     editingRecipe.ingredients = parsed;
     editingRecipe.instructions = $("r-instructions").value.trim();
+    editingRecipe.servings = $("r-servings").value.trim().slice(0, 20);
+    editingRecipe.prepTime = $("r-prep-time").value.trim().slice(0, 40);
+    editingRecipe.cookTime = $("r-cook-time").value.trim().slice(0, 40);
+    editingRecipe.image = RecipeImport.imageUrl($("r-image").value);
+    editingRecipe.sourceUrl = RecipeImport.imageUrl($("r-source-url").value);
     pruneChecked();
     render();
     await persistRecipe(editingRecipe);
     toast(`Sparade ${name}`, () => restoreRecipe(before));
   } else {
-    const recipe = { name: name.slice(0, 120), ingredients: parsed, instructions: $("r-instructions").value.trim() };
+    const image = RecipeImport.imageUrl ? RecipeImport.imageUrl($("r-image").value) : $("r-image").value.trim();
+    const recipe = { name: name.slice(0, 120), ingredients: parsed, instructions: $("r-instructions").value.trim(),
+      servings: $("r-servings").value.trim().slice(0, 20), prepTime: $("r-prep-time").value.trim().slice(0, 40),
+      cookTime: $("r-cook-time").value.trim().slice(0, 40), image, sourceUrl: RecipeImport.imageUrl($("r-source-url").value) };
     recipes.push(recipe);
     await persistRecipe(recipe);
     render();
@@ -1142,7 +1171,10 @@ function cleanRecipes(list) {
     const ingredients = raw && Array.isArray(raw.ingredients) ? raw.ingredients
       .filter((i) => i && text(i.name, 100))
       .map((i) => ({ name: text(i.name, 100), amount: text(i.amount, 40), category: text(i.category, 40) })) : [];
-    if (name && ingredients.length) clean.push({ ...(raw.id !== undefined ? { id: raw.id } : {}), name, ingredients });
+    if (name && ingredients.length) clean.push({ ...(raw.id !== undefined ? { id: raw.id } : {}), name, ingredients,
+      instructions: text(raw.instructions, 12000), servings: text(raw.servings, 20), prepTime: text(raw.prepTime, 40),
+      cookTime: text(raw.cookTime, 40), image: RecipeImport.imageUrl(raw.image),
+      sourceUrl: RecipeImport.imageUrl(raw.sourceUrl) });
   }
   return clean;
 }

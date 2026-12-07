@@ -18,18 +18,18 @@
     <button id="scan-btn" class="secondary small" type="button" aria-label="Skanna streckkod">▦ Skanna</button>
     <button id="menu-btn" class="icon" type="button" aria-label="Meny">⋮</button>
   </div>
-  <nav id="tabs" aria-label="Vy">
-    <button type="button" class="tab on" data-tab="kylen">Kylen</button>
-    <button type="button" class="tab" data-tab="recept">Recept</button>
-    <button type="button" class="tab" data-tab="vecka">Vecka</button>
-    <button type="button" class="tab" data-tab="inkop">Inköpslista <span id="shop-count"></span></button>
+  <nav id="tabs" aria-label="Huvudmeny">
+    <button type="button" class="tab on" data-tab="kylen" aria-current="page"><span class="tab-icon" aria-hidden="true">▣</span><span> LAGER</span></button>
+    <button type="button" class="tab" data-tab="recept"><span class="tab-icon" aria-hidden="true">▤</span><span> RECEPT</span></button>
+    <button type="button" class="tab" data-tab="vecka"><span class="tab-icon" aria-hidden="true">▦</span><span> PLANERING</span></button>
+    <button type="button" class="tab" data-tab="inkop"><span class="tab-icon" aria-hidden="true">☷</span><span> HANDLA</span><span id="shop-count"></span></button>
   </nav>
   <nav id="place-chips" class="chipbar" aria-label="Välj förvaringsplats"></nav>
   <nav id="chips" aria-label="Filtrera på hyllplats"></nav>
 </header>
 
 <div id="backup-banner" hidden>
-  <span>Datan finns bara på den här surfplattan. Spara en säkerhetskopia.</span>
+  <span>Datan sparas lokalt eller synkas med molnet. Spara gärna en säkerhetskopia.</span>
   <button id="banner-export" type="button">Spara kopia</button>
 </div>
 
@@ -111,6 +111,13 @@ Gör så här
     <label>Ingredienser, en per rad: Ingrediens | Mängd | Kategori
       <textarea id="r-ingredients" rows="9" placeholder="Kycklingfilé | 300 g | Kött &amp; Fågel&#10;Sojasås | 1 skvätt | Såser"></textarea>
     </label>
+    <div class="two recipe-meta-fields">
+      <label>Portioner <input id="r-servings" inputmode="numeric" maxlength="20" placeholder="t.ex. 4"></label>
+      <label>Förberedelsetid <input id="r-prep-time" maxlength="40" placeholder="t.ex. 15 min"></label>
+    </div>
+    <label>Tillagningstid <input id="r-cook-time" maxlength="40" placeholder="t.ex. 25 min"></label>
+    <label>Bildlänk (valfritt) <input id="r-image" type="url" inputmode="url" maxlength="1000" placeholder="https://…"></label>
+    <input id="r-source-url" type="hidden">
     <label>Instruktioner / tillagning (valfritt)
       <textarea id="r-instructions" rows="5" placeholder="Beskriv hur receptet tillagas…"></textarea>
     </label>

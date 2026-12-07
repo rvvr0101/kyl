@@ -79,3 +79,25 @@ test("förvaringsplatser läser gamla zoner utan att ändra dem", () => {
   assert.equal(L.storageZone({ zone: "Frys" }), "Övrigt");
   assert.equal(L.storageZone({ zone: "Dörr" }), "Dörr");
 });
+
+test("portioner läses försiktigt", () => {
+  assert.equal(L.parseServings("4 portioner"), 4);
+  assert.equal(L.parseServings("2,5"), 2.5);
+  assert.equal(L.parseServings("efter smak"), null);
+  assert.equal(L.parseServings("0 portioner"), null);
+});
+
+test("skalar mängder, intervall och bråk utan att ändra otydlig text", () => {
+  assert.equal(L.scaleAmount("300 g", 0.5), "150 g");
+  assert.equal(L.scaleAmount("1 1/2 dl", 2), "3 dl");
+  assert.equal(L.scaleAmount("1/2 tsk", 2), "1 tsk");
+  assert.equal(L.scaleAmount("1–2 dl", 0.5), "0,5–1 dl");
+  assert.equal(L.scaleAmount("ca 2,5 dl", 2), "ca 5 dl");
+  assert.equal(L.scaleAmount("salt efter smak", 2), "salt efter smak");
+  assert.equal(L.scaleAmount("", 2), "");
+});
+
+test("instruktioner delas upp i numrerade steg", () => {
+  assert.deepEqual(L.instructionSteps("1. Hacka\n2) Stek\n- Servera"), ["Hacka", "Stek", "Servera"]);
+  assert.deepEqual(L.instructionSteps(""), []);
+});

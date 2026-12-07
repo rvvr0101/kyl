@@ -36,6 +36,9 @@ let shopping = [];         // egna varor på inköpslistan: { name, amount, done
 let shoppingDraft = "";    // text som skrivs i fältet "Lägg till vara" (överlever omritning)
 let weekAnchor = new Date();
 let recipeView = "alla";   // alla | nu | nara
+let recipeSearch = "";
+let favoriteOnly = false;
+let activeCook = null;
 const CLOUD_CONFIG = window.FRIDGE_FIREBASE || {};
 const cloudEnabled = Boolean(CLOUD_CONFIG.apiKey && CLOUD_CONFIG.projectId);
 const SHARED_KEYS = new Set(["links", "selected", "checked"]);
@@ -358,13 +361,17 @@ function ingredientRow(ingredient) {
 
 function recipeCard(recipe) {
   const states = recipe.ingredients.map((ingredient) => resolve(ingredient).state);
-  const missing = states.filter((s) => s === "saknas" || s === "slut").length;
+  const missing = states.filter((state) => state === "saknas" || state === "slut").length;
   const open = expanded.has(recipe.id);
   const picked = selected.has(recipe.id);
+  const favorite = recipe.favorite === true;
   const pick = el("button", { type: "button", className: "pick" + (picked ? "" : " secondary"),
     textContent: picked ? "✓ Vald" : "Välj", onclick: () => toggleRecipe(recipe) });
   pick.setAttribute("aria-pressed", String(picked));
-  pick.setAttribute("aria-label", `Välj ${recipe.name}`);
+  const favoriteButton = el("button", { type: "button", className: "favorite-button secondary small",
+    textContent: favorite ? "♥" : "♡", title: favorite ? "Ta bort favorit" : "Spara som favorit",
+    onclick: () => toggleFavorite(recipe) });
+  favoriteButton.setAttribute("aria-label", favorite ? `Ta bort ${recipe.name} från favoriter` : `Spara ${recipe.name} som favorit`);
   const head = el("div", { className: "recipe-head" }, pick,
     el("button", { type: "button", className: "info", onclick: () => {
       if (open) expanded.delete(recipe.id); else expanded.add(recipe.id);
@@ -374,24 +381,57 @@ function recipeCard(recipe) {
       el("span", { className: "sub" + (missing ? "" : " ok"),
         textContent: [missing ? `Saknar ${missing} av ${states.length}` : "Allt finns",
           recipe.servings && `${recipe.servings} portioner`, recipe.prepTime && `Förbered ${recipe.prepTime}`,
-          recipe.cookTime && `Tillagning ${recipe.cookTime}`].filter(Boolean).join(" · ") }),
-    ),
-    el("span", { className: "chev", textContent: open ? "▴" : "▾" }));
+          recipe.cookTime && `Tillagning ${recipe.cookTime}`].filter(Boolean).join(" · ") })),
+    favoriteButton, el("span", { className: "chev", textContent: open ? "▴" : "▾" }));
   const card = el("article", { className: "recipe" + (picked ? " picked" : "") }, head);
   if (open) {
     if (recipe.image) {
       const image = el("img", { className: "recipe-image", src: recipe.image, alt: `Bild på ${recipe.name}`, loading: "lazy" });
-      image.onerror = () => image.remove();
-      card.append(image);
+      image.onerror = () => image.remove(); card.append(image);
     }
-    card.append(el("div", { className: "ingredients" }, ...recipe.ingredients.map(ingredientRow)));
-    if (recipe.instructions) card.append(el("div", { className: "recipe-instructions" },
+    const originalServings = Logic.parseServings(recipe.servings);
+    const servingsInput = el("input", { className: "servings-input", type: "number", min: "1", max: "100", step: "1",
+      value: String(originalServings || ""), inputMode: "numeric", placeholder: "Portioner" });
+    servingsInput.setAttribute("aria-label", `Önskat antal portioner för ${recipe.name}`);
+    const servingsStatus = el("small", { className: "muted", textContent: originalServings ? `Original: ${originalServings} portioner` : "Ange originalportioner i receptredigeringen för att kunna räkna om." });
+    const ingredientContainer = el("div", { className: "ingredients" });
+    const renderScaledIngredients = () => {
+      const target = Number(servingsInput.value);
+      const factor = originalServings && Number.isFinite(target) && target > 0 && target <= 100 ? target / originalServings : 1;
+      ingredientContainer.replaceChildren(...recipe.ingredients.map((ingredient) => {
+        const scaled = factor === 1 ? ingredient.amount : Logic.scaleAmount(ingredient.amount, factor);
+        const display = { ...ingredient, amount: scaled };
+        const row = ingredientRow(display);
+        const state = resolve(ingredient).state;
+        row.classList.add(`inventory-${state}`);
+        return row;
+      }));
+      servingsStatus.textContent = originalServings
+        ? (factor === 1 ? `Original: ${originalServings} portioner` : `Visar ${target} portioner · original ${originalServings}`)
+        : "Ange originalportioner i receptredigeringen för att kunna räkna om.";
+    };
+    servingsInput.disabled = !originalServings;
+    servingsInput.oninput = renderScaledIngredients;
+    const servingPanel = el("div", { className: "servings-panel" }, el("label", {}, "Antal portioner", servingsInput), servingsStatus);
+    card.append(servingPanel);
+    renderScaledIngredients(); card.append(ingredientContainer);
+    const steps = Logic.instructionSteps(recipe.instructions);
+    if (steps.length) card.append(el("div", { className: "recipe-instructions" },
       el("strong", { textContent: "Gör så här" }), el("p", { textContent: recipe.instructions })));
-    card.append(el("div", { className: "buttons pad" },
-        el("button", { type: "button", textContent: "Planera", onclick: () => openPlan(recipe) }),
-        el("button", { type: "button", className: "secondary", textContent: "Ändra recept", onclick: () => openRecipe(recipe) })));
+    const buttons = [el("button", { type: "button", textContent: "Planera", onclick: () => openPlan(recipe) }),
+      el("button", { type: "button", className: "secondary", textContent: "Ändra recept", onclick: () => openRecipe(recipe) })];
+    if (steps.length) buttons.unshift(el("button", { type: "button", textContent: "Börja laga", onclick: () => openCookingMode(recipe) }));
+    card.append(el("div", { className: "buttons pad" }, ...buttons));
   }
   return card;
+}
+
+async function toggleFavorite(recipe) {
+  const before = JSON.parse(JSON.stringify(recipe));
+  recipe.favorite = recipe.favorite !== true;
+  render();
+  await persistRecipe(recipe);
+  toast(recipe.favorite ? "Sparat som favorit" : "Borttagen från favoriter", () => restoreRecipe(before));
 }
 
 function renderRecipes() {
@@ -401,15 +441,18 @@ function renderRecipes() {
   parts.push(el("div", { className: "buttons recipe-tools" },
     el("button", { type: "button", textContent: "Importera recept", onclick: openRecipeImport }),
     el("button", { type: "button", className: "secondary", textContent: "Nytt recept", onclick: () => openRecipe(null) })));
+  const search = el("input", { type: "search", className: "recipe-search", value: recipeSearch,
+    placeholder: "Sök recept eller ingrediens…", "aria-label": "Sök recept eller ingrediens", autocomplete: "off" });
+  search.oninput = () => { recipeSearch = search.value; renderRecipes(); const next = document.querySelector(".recipe-search"); if (next) { next.focus(); next.setSelectionRange(recipeSearch.length, recipeSearch.length); } };
+  const favoriteFilter = el("button", { type: "button", className: "chip" + (favoriteOnly ? " on" : ""),
+    textContent: favoriteOnly ? "♥ Favoriter" : "♡ Favoriter", "aria-pressed": String(favoriteOnly),
+    onclick: () => { favoriteOnly = !favoriteOnly; render(); } });
+  parts.push(el("div", { className: "recipe-search-row" }, search, favoriteFilter));
   if (!all.length) {
-    parts.push(el("div", { className: "empty-state" },
-      el("p", { textContent: "Inga recept än." }),
-      el("div", { className: "buttons" },
-        el("button", { type: "button", className: "secondary", textContent: "Importera från fil", onclick: () => $("import-file").click() }))));
-    $("list").replaceChildren(...parts);
-    return;
+    parts.push(el("div", { className: "empty-state" }, el("p", { textContent: "Inga recept än." }),
+      el("div", { className: "buttons" }, el("button", { type: "button", className: "secondary", textContent: "Importera från fil", onclick: () => $("import-file").click() }))));
+    $("list").replaceChildren(...parts); return;
   }
-  // "Vad kan jag laga nu?": recept sorterade efter hur lite som saknas.
   const ranked = all.map((recipe) => ({ recipe, ...Logic.recipeReadiness(recipe, items, links) }));
   const ready = ranked.filter((r) => r.missing === 0);
   const near = ranked.filter((r) => r.missing >= 1 && r.missing <= 2);
@@ -417,33 +460,64 @@ function renderRecipes() {
   parts.push(el("nav", { className: "chipbar" }, ...views.map(([key, label]) => {
     const chip = el("button", { type: "button", className: "chip" + (key === recipeView ? " on" : ""), textContent: label,
       onclick: () => { recipeView = key; render(); } });
-    chip.setAttribute("aria-pressed", String(key === recipeView));
-    return chip;
+    chip.setAttribute("aria-pressed", String(key === recipeView)); return chip;
   })));
-
   let shown = ranked;
   if (recipeView === "nu") shown = ready;
-  else if (recipeView === "nara") shown = [...near].sort((x, y) => x.missing - y.missing || collator.compare(x.recipe.name, y.recipe.name));
-  if (recipeView === "alla") {
-    parts.push(el("p", { className: "muted hint", textContent:
-      "Jämförelsen visar om varan finns i kylen, inte hur mycket. Välj recept för att få en inköpslista." }));
-  }
+  else if (recipeView === "nara") shown = [...near].sort((a, b) => a.missing - b.missing || collator.compare(a.recipe.name, b.recipe.name));
+  if (favoriteOnly) shown = shown.filter((entry) => entry.recipe.favorite === true);
+  const terms = keyOf(recipeSearch).split(" ").filter(Boolean);
+  if (terms.length) shown = shown.filter(({ recipe }) => {
+    const haystack = keyOf([recipe.name, ...recipe.ingredients.map((i) => i.name)].join(" "));
+    return terms.every((term) => haystack.includes(term));
+  });
+  if (recipeView === "alla" && !terms.length && !favoriteOnly) parts.push(el("p", { className: "muted hint", textContent:
+    "Jämförelsen visar om varan finns i lagret, inte hur mycket. Välj recept för att skapa en inköpslista." }));
   if (selected.size) {
     const { total } = shoppingList();
-    parts.push(el("div", { className: "selection" },
-      el("span", { textContent: `${selected.size} valda · ${total ? `${total} att köpa` : "allt finns hemma"}` }),
-      el("div", { className: "buttons" },
-        el("button", { type: "button", textContent: "Visa inköpslista", onclick: () => { tab = "inkop"; render(); } }),
+    parts.push(el("div", { className: "selection" }, el("span", { textContent: `${selected.size} valda · ${total ? `${total} att köpa` : "allt finns hemma"}` }),
+      el("div", { className: "buttons" }, el("button", { type: "button", textContent: "Visa inköpslista", onclick: () => { tab = "inkop"; render(); } }),
         el("button", { type: "button", className: "secondary", textContent: "Rensa val", onclick: clearSelection }))));
   }
-  if (!shown.length) {
-    parts.push(el("p", { className: "empty-state", textContent: recipeView === "nu"
+  if (!shown.length) parts.push(el("p", { className: "empty-state", textContent: terms.length || favoriteOnly
+    ? "Inga recept matchar sökningen eller filtreringen." : recipeView === "nu"
       ? "Inget recept kan lagas med det som finns just nu. Titta under Saknar 1–2."
       : "Inga recept saknar bara en eller två ingredienser." }));
-  }
-  parts.push(el("div", { className: "recipes" }, ...shown.map((r) => recipeCard(r.recipe))));
+  parts.push(el("div", { className: "recipes" }, ...shown.map((entry) => recipeCard(entry.recipe))));
   $("list").replaceChildren(...parts);
 }
+
+function openCookingMode(recipe) {
+  const steps = Logic.instructionSteps(recipe.instructions);
+  if (!steps.length) return toast("Receptet saknar tillagningssteg.");
+  activeCook = { recipeId: recipe.id, name: recipe.name, steps, index: 0, done: new Set() };
+  renderCookingMode();
+  $("cook-dialog").showModal();
+}
+function renderCookingMode() {
+  if (!activeCook) return;
+  const { steps, index, done, name } = activeCook;
+  const step = steps[index];
+  $("cook-title").textContent = name;
+  $("cook-progress").textContent = `Steg ${index + 1} av ${steps.length}`;
+  $("cook-progress-bar").style.width = `${((done.size) / steps.length) * 100}%`;
+  $("cook-step").textContent = step;
+  $("cook-step-check").checked = done.has(index);
+  $("cook-prev").disabled = index === 0;
+  $("cook-next").textContent = index === steps.length - 1 ? "Klart" : "Nästa steg";
+}
+$("cook-step-check").onchange = () => {
+  if (!activeCook) return;
+  if ($("cook-step-check").checked) activeCook.done.add(activeCook.index); else activeCook.done.delete(activeCook.index);
+  renderCookingMode();
+};
+$("cook-prev").onclick = () => { if (activeCook && activeCook.index > 0) { activeCook.index--; renderCookingMode(); } };
+$("cook-next").onclick = () => {
+  if (!activeCook) return;
+  if (activeCook.index < activeCook.steps.length - 1) { activeCook.index++; renderCookingMode(); }
+  else { $("cook-dialog").close(); toast("Bra jobbat! Tillagningen är klar."); activeCook = null; }
+};
+$("cook-close").onclick = () => { $("cook-dialog").close(); activeCook = null; };
 
 // ---------- Egna varor på inköpslistan ----------
 function shoppingForm() {
@@ -1174,7 +1248,7 @@ function cleanRecipes(list) {
     if (name && ingredients.length) clean.push({ ...(raw.id !== undefined ? { id: raw.id } : {}), name, ingredients,
       instructions: text(raw.instructions, 12000), servings: text(raw.servings, 20), prepTime: text(raw.prepTime, 40),
       cookTime: text(raw.cookTime, 40), image: RecipeImport.imageUrl(raw.image),
-      sourceUrl: RecipeImport.imageUrl(raw.sourceUrl) });
+      sourceUrl: RecipeImport.imageUrl(raw.sourceUrl), favorite: raw.favorite === true });
   }
   return clean;
 }

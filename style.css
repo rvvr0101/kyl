@@ -171,3 +171,24 @@ input, textarea, select { scroll-margin-block: 20px; }
   /* Appen används på telefoner; behåll samma enkla navigationsmodell även på större skärmar. */
   #tabs { max-width: 560px; left: 50%; right: auto; width: 100%; transform: translateX(-50%); }
 }
+
+
+/* Receptverktyg – mobilprioriterad layout */
+.recipe-search-row { display: flex; gap: 8px; align-items: center; margin: 8px 0; }
+.recipe-search { flex: 1; min-width: 0; width: 100%; padding: 12px 14px; border: 1px solid var(--line); border-radius: 12px; background: var(--card); color: var(--text); font: inherit; font-size: 1rem; }
+.favorite-button { flex: none; width: 46px; min-width: 46px; min-height: 46px; padding: 0; font-size: 1.45rem; color: var(--accent); }
+.servings-panel { display: flex; align-items: end; gap: 12px; flex-wrap: wrap; padding: 10px 14px; border-top: 1px solid var(--line); }
+.servings-panel label { margin: 0; color: var(--text); font-size: .9rem; }
+.servings-input { display: block; width: 112px; margin-top: 4px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--bg); color: var(--text); font: inherit; font-size: 1rem; }
+.servings-panel small { padding-bottom: 10px; }
+.cook-dialog { width: min(520px, calc(100% - 24px)); }
+.cook-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.cook-heading h2 { overflow-wrap: anywhere; }
+.cook-progress-track { height: 8px; overflow: hidden; border-radius: 999px; background: var(--chip); margin: 12px 0 20px; }
+#cook-progress-bar { height: 100%; width: 0; background: var(--accent); transition: width .15s ease; }
+.cook-step { min-height: 30vh; display: flex; align-items: center; padding: 20px 4px; font-size: clamp(1.25rem, 5vw, 1.8rem); line-height: 1.5; overflow-wrap: anywhere; }
+.cook-check { display: flex; align-items: center; gap: 12px; min-height: 52px; font-size: 1rem; color: var(--text); }
+.cook-check input { width: 24px; height: 24px; }
+.cook-controls { display: grid; grid-template-columns: 1fr 1fr; margin-top: 12px; }
+.cook-controls button { min-height: 54px; }
+@media (max-width: 380px) { .recipe-search-row { align-items: stretch; flex-direction: column; } .recipe-search-row .chip { align-self: flex-start; } }

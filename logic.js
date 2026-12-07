@@ -81,6 +81,50 @@ const Logic = (() => {
     return [...new Set(amounts)].join(" + ");
   }
 
+
+  // Läs ett portionsantal utan att gissa om texten saknar ett tydligt tal.
+  function parseServings(value) {
+    const match = /^\s*(\d+(?:[.,]\d+)?)\b/.exec(String(value ?? ""));
+    if (!match) return null;
+    const number = Number(match[1].replace(",", "."));
+    return Number.isFinite(number) && number > 0 && number <= 100 ? number : null;
+  }
+
+  // Skala endast mängder med ett tydligt numeriskt format. Okända uttryck lämnas orörda.
+  function scaleAmount(value, factor) {
+    const original = String(value ?? "").trim();
+    if (!original || !Number.isFinite(factor) || factor <= 0) return original;
+    const number = "(?:\\d+\\s+\\d+\\/\\d+|\\d+\\/\\d+|\\d+(?:[.,]\\d+)?)";
+    const range = new RegExp(`^(ca\\.?\\s*)?(${number})\\s*[-–]\\s*(${number})(\\s+.*)?$`, "i");
+    const single = new RegExp(`^(ca\\.?\\s*)?(${number})(\\s+.*)?$`, "i");
+    const toNumber = (raw) => {
+      const parts = raw.trim().split(/\s+/);
+      if (parts.length === 2 && parts[1].includes("/")) {
+        const [n, d] = parts[1].split("/").map(Number);
+        return Number(parts[0]) + (d ? n / d : 0);
+      }
+      if (raw.includes("/")) { const [n, d] = raw.split("/").map(Number); return d ? n / d : NaN; }
+      return Number(raw.replace(",", "."));
+    };
+    const format = (n) => fmt(Math.round(n * 100) / 100);
+    const r = range.exec(original);
+    if (r) {
+      const a = toNumber(r[2]), b = toNumber(r[3]);
+      if (!Number.isFinite(a) || !Number.isFinite(b)) return original;
+      return `${r[1] || ""}${format(a * factor)}–${format(b * factor)}${r[4] || ""}`;
+    }
+    const m = single.exec(original);
+    if (!m) return original;
+    const amount = toNumber(m[2]);
+    if (!Number.isFinite(amount)) return original;
+    return `${m[1] || ""}${format(amount * factor)}${m[3] || ""}`;
+  }
+
+  function instructionSteps(value) {
+    return String(value ?? "").split(/\r?\n+/).map((line) => line.trim())
+      .filter(Boolean).map((line) => line.replace(/^\s*(?:\d+[.)]|[-•])\s*/, "")).filter(Boolean);
+  }
+
   // Förvaringsplats: läs gamla poster utan att kräva en datamigrering i Firebase.
   function storagePlace(item) {
     if (["Kyl", "Frys", "Skafferi"].includes(item && item.place)) return item.place;
@@ -115,7 +159,7 @@ const Logic = (() => {
   }
 
   return { fmt, keyOf, cleanLinks, stem, tokens, signature, autoMatch, matchedNames, resolve, recipeReadiness,
-    parseAmount, combineAmounts, storagePlace, storageZone, isoDate, parseIso, addDays, startOfWeek, weekDays, isoWeek };
+    parseAmount, combineAmounts, parseServings, scaleAmount, instructionSteps, storagePlace, storageZone, isoDate, parseIso, addDays, startOfWeek, weekDays, isoWeek };
 })();
 
 if (typeof module !== "undefined") module.exports = Logic;

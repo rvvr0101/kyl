@@ -131,6 +131,18 @@ Gör så här
   </form>
 </dialog>
 
+<dialog id="cook-dialog" class="cook-dialog">
+  <div class="cook-heading"><h2 id="cook-title">Tillagning</h2><button id="cook-close" type="button" class="secondary small">Avsluta</button></div>
+  <p id="cook-progress" class="muted">Steg 1 av 1</p>
+  <div class="cook-progress-track"><div id="cook-progress-bar"></div></div>
+  <div id="cook-step" class="cook-step"></div>
+  <label class="cook-check"><input id="cook-step-check" type="checkbox"> Steget är klart</label>
+  <div class="buttons cook-controls">
+    <button id="cook-prev" type="button" class="secondary">Föregående</button>
+    <button id="cook-next" type="button">Nästa steg</button>
+  </div>
+</dialog>
+
 <dialog id="plan-dialog">
   <form id="plan-form" novalidate>
     <h2>Planera måltid</h2>

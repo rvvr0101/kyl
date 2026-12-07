@@ -108,3 +108,9 @@ Menynamnen i Firebase kan skilja sig något från beskrivningen ovan.
 Under fliken **Recept** kan du importera recept från inklistrad text eller en webbadress. Textimporten försöker känna igen rubriker för ingredienser och tillagning. URL-importen läser i första hand Schema.org `Recipe` i JSON-LD. Importerade uppgifter öppnas i det vanliga receptformuläret så att namn, ingredienser och instruktioner kan granskas och ändras innan sparning.
 
 URL-import görs direkt från webbläsaren. Vissa webbplatser blockerar sådana anrop med CORS eller kräver JavaScript/inloggning. I de fallen visas ett begripligt fel och recepttexten kan klistras in manuellt. Ingen extern proxy används.
+
+
+### Anslutningsstatus
+- Efter inloggning kontrollerar appen serverkontakt med läsningar från Firestore för varor och recept.
+- Lokal cache kan visas medan serverkontakten kontrolleras. Statusen visar då "väntar på molnet" i stället för att antyda att appen fortfarande loggar in.
+- Vid återanslutning görs en ny serverkontroll.

@@ -50,6 +50,9 @@ async function createCloud(config, hooks) {
   const status = {};
   let unsubscribers = [];
   let emptyReported = false;
+  let serverReachable = false;
+  let serverProbeRunning = false;
+  let sessionGeneration = 0;
 
   // Skrivningar bekräftas först när servern svarat, så appen väntar aldrig på dem (fungerar offline).
   const write = (promise) => { Promise.resolve(promise).catch((error) => hooks.onError(friendlyError(error))); };
@@ -64,8 +67,10 @@ async function createCloud(config, hooks) {
     // Kylen och recepten är huvuddata. En metadatauppdatering från en sekundär
     // samling (t.ex. shared-state) ska inte hålla statusen på "ansluter" för evigt.
     const primaryReady = Boolean(status.items && status.recipes);
-    const primaryFromCache = !primaryReady || status.items.fromCache || status.recipes.fromCache;
-    hooks.onStatus({ pending: sources.some((s) => s.pending), fromCache: primaryFromCache });
+    // Snapshotar kan först komma från IndexedDB. Bekräfta serverkontakt separat
+    // så att en återställd inloggningssession inte lämnar statusen i "ansluter".
+    const primaryFromCache = !serverReachable || !primaryReady;
+    hooks.onStatus({ pending: sources.some((s) => s.pending), fromCache: primaryFromCache, serverReachable });
     if (!emptyReported && status.items && status.recipes && !status.items.fromCache && !status.recipes.fromCache
         && !cache.items.length && !cache.recipes.length) {
       emptyReported = true;
@@ -77,8 +82,44 @@ async function createCloud(config, hooks) {
     return fs.onSnapshot(ref, { includeMetadataChanges: true }, (snap) => {
       apply(snap);
       status[name] = { pending: snap.metadata.hasPendingWrites, fromCache: snap.metadata.fromCache };
+      if ((name === "items" || name === "recipes") && !snap.metadata.fromCache) serverReachable = true;
       publish();
-    }, (error) => hooks.onError(friendlyError(error)));
+    }, (error) => {
+      status[name] = { pending: false, fromCache: true, error: true };
+      publish();
+      hooks.onError(friendlyError(error));
+    });
+  }
+
+  async function checkServer() {
+    if (!navigator.onLine || serverProbeRunning) return;
+    const generation = sessionGeneration;
+    serverReachable = false;
+    publish();
+    serverProbeRunning = true;
+    try {
+      // Forcera en serverläsning efter auth-återställning. Detta skiljer en
+      // fungerande molnanslutning från att appen enbart visar lokal cache.
+      await Promise.all([
+        fs.getDocsFromServer(fs.collection(db, "items")),
+        fs.getDocsFromServer(fs.collection(db, "recipes")),
+      ]);
+      if (generation === sessionGeneration) {
+        serverReachable = true;
+        publish();
+      }
+    } catch (error) {
+      if (generation === sessionGeneration) {
+        serverReachable = false;
+        publish();
+      }
+      const code = error && error.code;
+      if (code && !["unavailable", "deadline-exceeded", "cancelled"].includes(code)) {
+        hooks.onError(friendlyError(error));
+      }
+    } finally {
+      if (generation === sessionGeneration) serverProbeRunning = false;
+    }
   }
 
   function start() {
@@ -110,14 +151,18 @@ async function createCloud(config, hooks) {
         cache.checked = Array.isArray(data.checked) ? data.checked : [];
       }),
     ];
+    checkServer();
   }
 
   function stop() {
+    sessionGeneration += 1;
+    serverProbeRunning = false;
     unsubscribers.forEach((unsubscribe) => unsubscribe());
     unsubscribers = [];
     Object.keys(status).forEach((key) => delete status[key]);
     Object.assign(cache, { items: [], recipes: [], links: {}, selected: [], checked: [], meals: [], shopping: [] });
     emptyReported = false;
+    serverReachable = false;
   }
 
   function commitInChunks(operations) {
@@ -135,6 +180,7 @@ async function createCloud(config, hooks) {
     signOut: () => authSdk.signOut(auth),
     start,
     stop,
+    checkServer,
 
     // Sparar och returnerar id direkt (Firestore skapar id lokalt, även offline).
     put(store, value) {

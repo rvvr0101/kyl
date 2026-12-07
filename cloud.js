@@ -154,6 +154,43 @@ async function createCloud(config, hooks) {
       commitInChunks(operations);
     },
 
+    async restoreBackup(data) {
+      const operations = [];
+      for (const store of ["items", "recipes", "meals", "shopping"]) {
+        // Läs från servern så att vi inte missar dokument som ännu inte hunnit in i onSnapshot-cachen.
+        const current = await fs.getDocsFromServer(fs.collection(db, store));
+        for (const old of current.docs) operations.push((batch) => batch.delete(old.ref));
+        for (const record of data[store]) {
+          if (record.id === undefined || record.id === null || String(record.id) === "")
+            throw new Error(`Post i ${store} saknar ID.`);
+          const { id, ...fields } = record;
+          operations.push((batch) => batch.set(fs.doc(db, store, String(id)), clean(fields)));
+        }
+      }
+      const currentLinks = await fs.getDocsFromServer(fs.collection(db, "links"));
+      for (const old of currentLinks.docs) operations.push((batch) => batch.delete(old.ref));
+      for (const [name, link] of Object.entries(data.links))
+        operations.push((batch) => batch.set(fs.doc(db, "links", linkId(name)), clean(link)));
+      operations.push((batch) => batch.set(fs.doc(db, "state", "shared"), {
+        selected: data.selected, checked: data.checked,
+      }));
+      // Firestore tillåter högst 500 operationer per batch. Vänta på varje batch
+      // så att fel rapporteras till importören i stället för att döljas i bakgrunden.
+      for (let i = 0; i < operations.length; i += 450) {
+        const batch = fs.writeBatch(db);
+        operations.slice(i, i + 450).forEach((operation) => operation(batch));
+        await batch.commit();
+      }
+      cache.items = data.items.map((item) => ({ ...item, id: String(item.id) }));
+      cache.recipes = data.recipes.map((recipe) => ({ ...recipe, id: String(recipe.id) }));
+      cache.meals = data.meals.map((meal) => ({ ...meal, id: String(meal.id) }));
+      cache.shopping = data.shopping.map((entry) => ({ ...entry, id: String(entry.id) }));
+      cache.links = clean(data.links);
+      cache.selected = [...data.selected];
+      cache.checked = [...data.checked];
+      publish();
+    },
+
     // Ändrar antal som en differens, så att två personer som tar samma vara samtidigt båda räknas.
     adjust(id, delta) {
       write(fs.updateDoc(fs.doc(db, "items", String(id)), { qty: fs.increment(delta), updatedAt: Date.now() }));

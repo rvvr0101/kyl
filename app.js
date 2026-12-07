@@ -114,6 +114,23 @@ async function replaceIn(store, list) {
 const dbPut = async (store, value) => (cloud ? cloud.put(store, value) : putIn(store, value));
 const dbDelete = async (store, id) => (cloud ? cloud.remove(store, id) : deleteIn(store, id));
 const dbReplace = async (store, list) => (cloud ? cloud.replace(store, list) : replaceIn(store, list));
+
+async function replaceAllLocalBackup(data) {
+  const stores = ["items", "recipes", "meals", "shopping", "meta"];
+  const tx = db.transaction(stores, "readwrite");
+  const finished = done(tx);
+  for (const name of ["items", "recipes", "meals", "shopping"]) {
+    const store = tx.objectStore(name);
+    store.clear();
+    for (const record of data[name]) store.put(record);
+  }
+  const meta = tx.objectStore("meta");
+  meta.put(data.links, "links");
+  meta.put(data.selected, "selected");
+  meta.put(data.checked, "checked");
+  meta.put(data.settings.wake, "wake");
+  await finished;
+}
 // I molnläget kommer ändringar via synkningen, så där finns inget att läsa om.
 async function reloadLocal() {
   if (cloud) return;
@@ -1010,15 +1027,30 @@ function download(filename, type, text) {
 }
 
 async function exportBackup() {
-  const payload = {
-    app: "smart-fridge-tablet", version: 2, exportedAt: new Date().toISOString(),
-    items: items.map(({ name, qty, unit, place, zone, note, barcode }) => ({ name, qty, unit, place: place || placeOf({ zone }), zone: zoneOf({ zone }), note, ...(barcode ? { barcode } : {}) })),
-    recipes: recipes.map(({ name, ingredients }) => ({ name, ingredients })),
-    links,
-  };
-  download(`kyl-backup-${today()}.json`, "application/json", JSON.stringify(payload, null, 2));
-  await metaSet("lastBackup", Date.now());
-  checkBackup();
+  try {
+    const payload = {
+      app: "smart-fridge-tablet",
+      version: 3,
+      schemaVersion: 3,
+      exportedAt: new Date().toISOString(),
+      data: {
+        items: items.map((item) => ({ ...item, place: item.place || placeOf(item), zone: zoneOf(item) })),
+        recipes: recipes.map((recipe) => ({ ...recipe, ingredients: Array.isArray(recipe.ingredients) ? recipe.ingredients : [] })),
+        links: cleanLinks(links),
+        selected: [...selected],
+        checked: [...checked],
+        meals: meals.map((meal) => ({ ...meal })),
+        shopping: shopping.map((entry) => ({ ...entry })),
+        settings: { wake: Boolean(wantWake) },
+      },
+    };
+    download(`kyl-backup-${today()}.json`, "application/json", JSON.stringify(payload, null, 2));
+    await metaSet("lastBackup", Date.now());
+    checkBackup();
+    toast("Komplett JSON-säkerhetskopia skapad.");
+  } catch (error) {
+    toast(`Kunde inte skapa säkerhetskopian: ${error.message}`);
+  }
 }
 
 function exportCsv() {
@@ -1054,7 +1086,8 @@ function cleanImported(list) {
       ? raw.place : (legacyZone === "Frys" || legacyZone === "Skafferi" ? legacyZone : "Kyl");
     clean.push({ name, qty: Math.round(qty * 100) / 100, unit: text(raw.unit, 20, "st"),
       place: inferredPlace, zone: legacyZone === "Frys" || legacyZone === "Skafferi" ? "Övrigt" : legacyZone,
-      note: text(raw.note, 200), barcode: text(raw.barcode, 32), updatedAt: Date.now() });
+      note: text(raw.note, 200), barcode: text(raw.barcode, 32),
+      updatedAt: Number.isFinite(raw.updatedAt) ? raw.updatedAt : Date.now() });
   }
   return { clean, skipped };
 }
@@ -1066,22 +1099,59 @@ function cleanRecipes(list) {
     const ingredients = raw && Array.isArray(raw.ingredients) ? raw.ingredients
       .filter((i) => i && text(i.name, 100))
       .map((i) => ({ name: text(i.name, 100), amount: text(i.amount, 40), category: text(i.category, 40) })) : [];
-    if (name && ingredients.length) clean.push({ name, ingredients });
+    if (name && ingredients.length) clean.push({ ...(raw.id !== undefined ? { id: raw.id } : {}), name, ingredients });
   }
   return clean;
 }
 
-function cleanLinks(raw) {
-  const clean = {};
-  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return clean;
-  for (const [key, value] of Object.entries(raw)) {
-    if (!value || typeof value !== "object" || !key.trim()) continue;
-    if (value.always === true) clean[keyOf(key)] = { always: true };
-    else if (Array.isArray(value.names)) {
-      clean[keyOf(key)] = { names: value.names.filter((n) => typeof n === "string").map(keyOf) };
-    }
+function cleanBackupRecords(list, kind) {
+  if (!Array.isArray(list)) throw new Error(`Backup saknar en giltig lista för ${kind}.`);
+  if (kind === "items") {
+    const result = cleanImported(list);
+    if (result.skipped) throw new Error(`${result.skipped} varor innehåller ogiltiga uppgifter. Ingen data har ändrats.`);
+    return result.clean.map((item, index) => ({ ...item, ...(list[index].id !== undefined ? { id: list[index].id } : {}) }));
   }
-  return clean;
+  if (kind === "recipes") {
+    const result = cleanRecipes(list);
+    if (result.length !== list.length) throw new Error("En eller flera receptposter är ogiltiga. Ingen data har ändrats.");
+    return result;
+  }
+  return list.map((raw) => {
+    if (!raw || typeof raw !== "object" || Array.isArray(raw)) throw new Error(`Ogiltig post i ${kind}.`);
+    if (kind === "meals" && (!/^\d{4}-\d{2}-\d{2}$/.test(raw.date || "") || !text(raw.name, 120)))
+      throw new Error("En planerad måltid saknar giltigt datum eller namn.");
+    if (kind === "shopping" && !text(raw.name, 100)) throw new Error("En inköpsvara saknar namn.");
+    return { ...raw };
+  });
+}
+
+function validateCompleteBackup(parsed) {
+  if (!parsed || typeof parsed !== "object") throw new Error("Filen känns inte igen som en Smart Fridge-backup.");
+  // Äldre v1/v2-format innehåller bara varor, recept och kopplingar.
+  if (Array.isArray(parsed) || (parsed.version !== 3 && parsed.schemaVersion !== 3)) {
+    if (!Array.isArray(parsed) && parsed.app && parsed.app !== "smart-fridge-tablet") throw new Error("Filen kommer från en annan app.");
+    const legacyItems = Array.isArray(parsed) ? parsed : parsed.items;
+    if (!Array.isArray(legacyItems)) throw new Error("Äldre backup saknar varulistan.");
+    return { legacy: true, items: cleanImported(legacyItems).clean,
+      recipes: Array.isArray(parsed.recipes) ? cleanRecipes(parsed.recipes) : null,
+      links: parsed.links ? cleanLinks(parsed.links) : null };
+  }
+  if (parsed.app !== "smart-fridge-tablet") throw new Error("Backupfilen har fel app-identifierare.");
+  const source = parsed.data;
+  if (!source || typeof source !== "object") throw new Error("Backupfilen saknar data-sektionen.");
+  if (!source.settings || typeof source.settings !== "object" || typeof source.settings.wake !== "boolean")
+    throw new Error("Backupfilen saknar giltiga inställningar.");
+  const result = {
+    items: cleanBackupRecords(source.items, "items"),
+    recipes: cleanBackupRecords(source.recipes, "recipes"),
+    meals: cleanBackupRecords(source.meals, "meals"),
+    shopping: cleanBackupRecords(source.shopping, "shopping"),
+    links: cleanLinks(source.links),
+    selected: Array.isArray(source.selected) ? source.selected.filter((id) => typeof id === "string" || typeof id === "number") : [],
+    checked: Array.isArray(source.checked) ? source.checked.filter((id) => typeof id === "string" || typeof id === "number") : [],
+    settings: { wake: source.settings.wake },
+  };
+  return { legacy: false, ...result };
 }
 
 async function importFile(file) {
@@ -1091,41 +1161,42 @@ async function importFile(file) {
   } catch {
     return toast("Filen kunde inte läsas. Välj en JSON-fil.");
   }
-  const object = parsed && typeof parsed === "object" ? parsed : {};
-  const itemList = Array.isArray(parsed) ? parsed : object.items;
-  const imported = Array.isArray(itemList) ? cleanImported(itemList) : null;
-  const newRecipes = Array.isArray(object.recipes) ? cleanRecipes(object.recipes) : null;
-  const doItems = imported && imported.clean.length > 0;
-  const doRecipes = newRecipes && newRecipes.length > 0;
-  if (!doItems && !doRecipes) return toast("Inga giltiga varor eller recept hittades i filen.");
+  let backup;
+  try { backup = validateCompleteBackup(parsed); }
+  catch (error) { return toast(`Backupen kunde inte valideras: ${error.message}`); }
 
-  const replaced = [];
-  if (doItems && items.length) replaced.push(`${items.length} varor med ${imported.clean.length}`);
-  if (doRecipes && recipes.length) replaced.push(`${recipes.length} recept med ${newRecipes.length}`);
-  if (replaced.length && !confirm(`Ersätta ${replaced.join(" och ")} från filen?`)) return;
-
-  try {
-    if (doItems) { await dbReplace("items", imported.clean); await reloadLocal(); }
-    if (doRecipes) {
-      await dbReplace("recipes", newRecipes);
-      await reloadLocal();
-      selected = new Set();
-      checked = new Set();
+  if (backup.legacy) {
+    const doItems = backup.items.length > 0;
+    const doRecipes = Array.isArray(backup.recipes) && backup.recipes.length > 0;
+    if (!doItems && !doRecipes && !backup.links) return toast("Inga giltiga varor eller recept hittades i filen.");
+    const summary = [`${backup.items.length} varor`, ...(doRecipes ? [`${backup.recipes.length} recept`] : []), ...(backup.links ? ["receptkopplingar"] : [])];
+    if (!confirm(`Äldre backup hittades. Importera ${summary.join(", ")}? Befintliga motsvarande uppgifter ersätts.`)) return;
+    try {
+      if (doItems) { await dbReplace("items", backup.items); await reloadLocal(); }
+      if (doRecipes) { await dbReplace("recipes", backup.recipes); await reloadLocal(); selected = new Set(); checked = new Set(); await Promise.all([saveSelected(), saveChecked()]); }
+      if (backup.links) { links = backup.links; await saveLinks(); }
+    } catch (error) { return toast(`Importen misslyckades: ${error.message}`); }
+    toast("Äldre backup importerad. Veckomeny och egna inköpsvaror kan inte återställas från detta äldre format.");
+  } else {
+    const counts = ["items", "recipes", "meals", "shopping"].map((key) => `${backup[key].length} ${({ items: "varor", recipes: "recept", meals: "planerade måltider", shopping: "egna inköpsvaror" })[key]}`);
+    if (!confirm(`Återställa komplett backup?\n\n${counts.join("\n")}\nReceptkopplingar: ${Object.keys(backup.links).length}\nValda recept: ${backup.selected.length}\nAvbockningar: ${backup.checked.length}\n\nAlla motsvarande befintliga uppgifter ersätts.`)) return;
+    try {
+      if (cloud) {
+        await cloud.restoreBackup(backup);
+        await metaSet("wake", backup.settings.wake);
+      } else await replaceAllLocalBackup(backup);
+      wantWake = backup.settings.wake;
+      if (wantWake) await setWake(true); else await setWake(false);
+      items = backup.items; recipes = backup.recipes; meals = backup.meals; shopping = backup.shopping;
+      links = backup.links; selected = new Set(backup.selected); checked = new Set(backup.checked);
       expanded = new Set();
-      await Promise.all([saveSelected(), saveChecked()]);
-    }
-    if (object.links) { links = cleanLinks(object.links); await saveLinks(); }
-  } catch (error) {
-    return toast(`Importen misslyckades: ${error.message}`);
+    } catch (error) { return toast(`Återställningen misslyckades: ${error.message}. Kontrollera datan innan du försöker igen.`); }
+    toast("Komplett backup återställd.");
   }
   filter = "alla";
   placeFilter = "Kyl";
   render();
   checkBackup();
-  const done = [];
-  if (doItems) done.push(`${imported.clean.length} varor${imported.skipped ? ` (${imported.skipped} hoppades över)` : ""}`);
-  if (doRecipes) done.push(`${newRecipes.length} recept`);
-  toast(`Importerade ${done.join(" och ")}.`);
 }
 
 async function checkBackup() {

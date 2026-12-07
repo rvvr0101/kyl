@@ -55,13 +55,15 @@ Alternativ GitHub Pages:
 - Skriv en vara överst under **Inköpslista**. Valfri mängd: `Mjölk | 2 l`.
 - Varor som är slut i kylen har en 🛒-knapp som lägger dem på listan.
 - **Lägg avbockade i kylen** flyttar både receptvaror och egna varor till kylen (egna varor som 1 st på plats Övrigt, eller +1 om varan redan finns).
-- Veckomeny och egna varor synkas via Firebase som övrigt. JSON-säkerhetskopian innehåller ännu inte veckomeny och egna varor.
+- Veckomeny och egna varor synkas via Firebase som övrigt. Den kompletta JSON-säkerhetskopian innehåller varor, recept, receptkopplingar, valda recept, avbockningar, veckomeny, egna inköpsvaror och inställningen för att hålla skärmen tänd.
+- Nya JSON-backuper använder formatversion 3. Importen validerar filen före återställning och visar en sammanfattning innan befintliga uppgifter ersätts. Äldre backup- och seedfiler kan fortfarande importeras, men äldre format innehåller inte veckomeny eller egna inköpsvaror.
+- Vid återställning i Firebase bevaras posternas ID:n och Firestore-skrivningar delas upp i batchar. Om en nätverks- eller behörighetsmiss inträffar under en större återställning kan redan genomförda batchar behöva återställas från samma backup.
 
 ## Tester
 Logiken (matchning, mängder, veckodatum) ligger i `logic.js` och testas med `node --test tests/*.test.js`.
 
 ## Importfiler
-- `fridge-seed.json`: varor, recept och kopplingar. Ersätter det som finns.
+- `fridge-seed.json`: varor, recept och kopplingar. Importerar de datatyper som finns i filen.
 - `recipes-seed.json`: bara recept och kopplingar. Använd den om du redan ändrat antal i appen, så rörs inga varor.
 - Äldre data: varor som tidigare hade zonen `Frys` eller `Skafferi` visas automatiskt under motsvarande förvaringsplats. De behöver inte läggas in igen.
 - Streckkod: kameraskanning kräver en webbläsare med `BarcodeDetector`, kameraåtkomst och HTTPS. Om kameraskanning inte stöds kan streckkoden skrivas manuellt. Produktuppslagningen kräver internet och använder Open Food Facts; databasen innehåller inte alla produkter.

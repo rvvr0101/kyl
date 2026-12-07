@@ -6,6 +6,20 @@ const Logic = (() => {
   const fmt = (value) => numberFormat.format(value);
   const keyOf = (text) => String(text).trim().replace(/\s+/g, " ").toLocaleLowerCase("sv");
 
+  // Rensa och normalisera sparade manuella ingredienskopplingar.
+  function cleanLinks(raw) {
+    const clean = {};
+    if (!raw || typeof raw !== "object" || Array.isArray(raw)) return clean;
+    for (const [key, value] of Object.entries(raw)) {
+      if (!key.trim() || !value || typeof value !== "object" || Array.isArray(value)) continue;
+      if (value.always === true) clean[keyOf(key)] = { always: true };
+      else if (Array.isArray(value.names)) {
+        clean[keyOf(key)] = { names: value.names.filter((name) => typeof name === "string").map(keyOf) };
+      }
+    }
+    return clean;
+  }
+
   function stem(word) {
     if (word.length > 5) {
       for (const end of ["erna", "arna", "orna", "er", "ar", "or"]) {
@@ -100,7 +114,7 @@ const Logic = (() => {
     return Math.ceil(((d - yearStart) / 864e5 + 1) / 7);
   }
 
-  return { fmt, keyOf, stem, tokens, signature, autoMatch, matchedNames, resolve, recipeReadiness,
+  return { fmt, keyOf, cleanLinks, stem, tokens, signature, autoMatch, matchedNames, resolve, recipeReadiness,
     parseAmount, combineAmounts, storagePlace, storageZone, isoDate, parseIso, addDays, startOfWeek, weekDays, isoWeek };
 })();
 

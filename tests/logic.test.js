@@ -10,6 +10,22 @@ test("keyOf normaliserar mellanslag och versaler", () => {
   assert.equal(L.keyOf("  Kyckling   Filé "), "kyckling filé");
 });
 
+test("cleanLinks normaliserar giltiga länkar och ignorerar felaktig data", () => {
+  assert.deepEqual(L.cleanLinks(null), {});
+  assert.deepEqual(L.cleanLinks([]), {});
+  assert.deepEqual(L.cleanLinks({
+    "  HÖNSBULJONG ": { names: [" Buljongtärning ", 42, null, "  Grönsaksfond  "] },
+    " Salt ": { always: true },
+    "": { always: true },
+    "Fel typ": "inte ett objekt",
+    "Tom post": {},
+    "Arraypost": ["ignoreras"]
+  }), {
+    "hönsbuljong": { names: ["buljongtärning", "grönsaksfond"] },
+    "salt": { always: true }
+  });
+});
+
 test("parseAmount och combineAmounts", () => {
   assert.deepEqual(L.parseAmount("ca 2,5 dl"), { approx: true, n: 2.5, unit: "dl" });
   assert.equal(L.parseAmount("en nypa"), null);

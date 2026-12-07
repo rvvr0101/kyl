@@ -49,7 +49,7 @@ function el(tag, props = {}, ...children) {
   return node;
 }
 
-const { fmt, keyOf, parseAmount, combineAmounts } = Logic; // se logic.js
+const { fmt, keyOf, cleanLinks, parseAmount, combineAmounts } = Logic; // se logic.js
 const today = () => new Date().toLocaleDateString("sv-SE");
 const collator = new Intl.Collator("sv", { numeric: true });
 

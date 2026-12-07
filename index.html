@@ -15,6 +15,7 @@
   <div class="top">
     <div class="title"><h1 id="page-title">Kylen</h1><p><span id="summary"></span><span id="sync"></span></p></div>
     <input id="search" type="search" placeholder="Sök vara…" aria-label="Sök vara" autocomplete="off">
+    <button id="scan-btn" class="secondary small" type="button" aria-label="Skanna streckkod">▦ Skanna</button>
     <button id="menu-btn" class="icon" type="button" aria-label="Meny">⋮</button>
   </div>
   <nav id="tabs" aria-label="Vy">
@@ -23,7 +24,8 @@
     <button type="button" class="tab" data-tab="vecka">Vecka</button>
     <button type="button" class="tab" data-tab="inkop">Inköpslista <span id="shop-count"></span></button>
   </nav>
-  <nav id="chips" aria-label="Filtrera på plats"></nav>
+  <nav id="place-chips" class="chipbar" aria-label="Välj förvaringsplats"></nav>
+  <nav id="chips" aria-label="Filtrera på hyllplats"></nav>
 </header>
 
 <div id="backup-banner" hidden>
@@ -47,7 +49,13 @@
       <label>Antal <input id="f-qty" inputmode="decimal" maxlength="7" autocomplete="off"></label>
       <label>Enhet <input id="f-unit" maxlength="20" list="units" autocomplete="off"></label>
     </div>
-    <label>Plats <input id="f-zone" maxlength="50" list="zones" autocomplete="off"></label>
+    <label>Förvaring
+      <select id="f-place">
+        <option value="Kyl">Kyl</option><option value="Frys">Frys</option><option value="Skafferi">Skafferi</option>
+      </select>
+    </label>
+    <label>Hyllplats / zon <input id="f-zone" maxlength="50" list="zones" autocomplete="off"></label>
+    <input id="f-barcode" type="hidden">
     <label>Anteckning <input id="f-note" maxlength="200" autocomplete="off"></label>
     <p id="edit-error" class="error" hidden></p>
     <div class="buttons">
@@ -56,6 +64,27 @@
       <button id="edit-delete" type="button" class="danger">Ta bort</button>
     </div>
   </form>
+</dialog>
+
+<dialog id="scan-dialog">
+  <h2>Skanna streckkod</h2>
+  <p id="scan-status" class="muted">Rikta kameran mot streckkoden på förpackningen.</p>
+  <video id="scan-video" playsinline muted></video>
+  <div class="shop-line">
+    <input id="scan-code" inputmode="numeric" autocomplete="off" placeholder="Eller skriv streckkoden" aria-label="Streckkod">
+    <button id="scan-lookup" type="button">Sök</button>
+  </div>
+  <p id="scan-error" class="error" hidden></p>
+  <div id="scan-result" hidden>
+    <p id="scan-product" class="scan-product"></p>
+    <div class="buttons">
+      <button id="scan-add" type="button">Lägg till vara</button>
+    </div>
+  </div>
+  <div class="buttons">
+    <button id="scan-manual" type="button" class="secondary">Lägg till manuellt</button>
+    <button id="scan-close" type="button" class="secondary">Stäng</button>
+  </div>
 </dialog>
 
 <dialog id="recipe-dialog">
@@ -135,6 +164,7 @@
 <script src="firebase-config.js"></script>
 <script src="cloud.js"></script>
 <script src="logic.js"></script>
+<script src="scanner.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

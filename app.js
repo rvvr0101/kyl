@@ -21,6 +21,7 @@ let checked = new Set();   // avbockade varor på inköpslistan
 let expanded = new Set();  // uppfällda recept
 let tab = "kylen";
 let filter = "alla";
+let placeFilter = "Kyl";
 let query = "";
 let editing = null;
 let editingRecipe = null;
@@ -239,11 +240,14 @@ function shoppingList() {
 }
 
 // ---------- Visning ----------
-function zoneOrder() {
-  const used = new Set(items.map((item) => item.zone));
-  const extra = [];
-  for (const zone of used) if (!DEFAULT_ZONES.includes(zone)) extra.push(zone);
-  return [...DEFAULT_ZONES.filter((zone) => used.has(zone)), ...extra];
+const placeOf = (item) => Logic.storagePlace(item);
+const zoneOf = (item) => Logic.storageZone(item);
+
+function zoneOrder(place = placeFilter) {
+  const used = new Set(items.filter((item) => placeOf(item) === place).map(zoneOf));
+  const defaults = place === "Kyl" ? DEFAULT_ZONES.filter((z) => z !== "Frys" && z !== "Skafferi") : ["Övrigt"];
+  const extra = [...used].filter((zone) => !defaults.includes(zone));
+  return [...defaults.filter((zone) => used.has(zone)), ...extra];
 }
 
 function fillDatalists() {
@@ -278,43 +282,47 @@ function row(item) {
 }
 
 function renderFridge() {
-  const zones = zoneOrder();
-  const outCount = items.filter((item) => item.qty === 0).length;
+  const places = ["Kyl", "Frys", "Skafferi"];
+  const inPlace = items.filter((item) => placeOf(item) === placeFilter);
+  const zones = zoneOrder(placeFilter);
+  const outCount = inPlace.filter((item) => item.qty === 0).length;
   if (filter === "slut" && !outCount) filter = "alla";
   if (filter !== "alla" && filter !== "slut" && !zones.includes(filter)) filter = "alla";
 
-  const chips = [["alla", `Alla (${items.length})`],
-    ...zones.map((zone) => [zone, `${zone} (${items.filter((i) => i.zone === zone).length})`])];
+  $("place-chips").replaceChildren(...places.map((place) => {
+    const count = items.filter((item) => placeOf(item) === place).length;
+    return el("button", { type: "button", className: "chip" + (place === placeFilter ? " on" : ""),
+      textContent: `${place === "Kyl" ? "🧊" : place === "Frys" ? "❄️" : "🥫"} ${place} (${count})`,
+      onclick: () => { placeFilter = place; filter = "alla"; render(); } });
+  }));
+
+  const chips = [["alla", `Alla (${inPlace.length})`],
+    ...zones.map((zone) => [zone, `${zone} (${inPlace.filter((i) => zoneOf(i) === zone).length})`])];
   if (outCount) chips.push(["slut", `Slut (${outCount})`]);
   $("chips").replaceChildren(...chips.map(([key, label]) => el("button", {
     type: "button", className: "chip" + (key === filter ? " on" : ""), textContent: label,
     onclick: () => { filter = key; render(); },
   })));
-  $("summary").textContent = items.length
-    ? `${items.length} varor${outCount ? ` · ${outCount} slut` : ""}` : "Tom";
+  $("summary").textContent = `${inPlace.length} varor${outCount ? ` · ${outCount} slut` : ""}`;
 
   const needle = query.trim().toLocaleLowerCase("sv");
-  const shown = items.filter((item) =>
-    (filter === "alla" || (filter === "slut" ? item.qty === 0 : item.zone === filter)) &&
-    (!needle || `${item.name} ${item.note} ${item.zone}`.toLocaleLowerCase("sv").includes(needle)));
+  const shown = inPlace.filter((item) =>
+    (filter === "alla" || (filter === "slut" ? item.qty === 0 : zoneOf(item) === filter)) &&
+    (!needle || `${item.name} ${item.note} ${zoneOf(item)} ${placeOf(item)}`.toLocaleLowerCase("sv").includes(needle)));
 
   const groups = [];
   for (const zone of zones) {
-    const inZone = shown.filter((item) => item.zone === zone).sort((a, b) => collator.compare(a.name, b.name));
-    if (inZone.length) {
-      groups.push(el("section", { className: "group" },
-        el("h2", { textContent: zone }), el("div", { className: "rows" }, ...inZone.map(row))));
-    }
+    const inZone = shown.filter((item) => zoneOf(item) === zone).sort((a, b) => collator.compare(a.name, b.name));
+    if (inZone.length) groups.push(el("section", { className: "group" },
+      el("h2", { textContent: zone }), el("div", { className: "rows" }, ...inZone.map(row))));
   }
-  if (!items.length) {
+  if (!inPlace.length) {
     groups.push(el("div", { className: "empty-state" },
-      el("p", { textContent: "Inga varor än." }),
+      el("p", { textContent: `Inga varor i ${placeFilter.toLocaleLowerCase("sv")} än.` }),
       el("div", { className: "buttons" },
-        el("button", { type: "button", textContent: "Importera från fil", onclick: () => $("import-file").click() }),
+        el("button", { type: "button", textContent: "Skanna streckkod", onclick: openScanner }),
         el("button", { type: "button", className: "secondary", textContent: "Lägg till vara", onclick: () => openEdit(null) }))));
-  } else if (!shown.length) {
-    groups.push(el("p", { className: "empty-state", textContent: "Inget matchar." }));
-  }
+  } else if (!shown.length) groups.push(el("p", { className: "empty-state", textContent: "Inget matchar." }));
   $("list").replaceChildren(...groups);
 }
 
@@ -658,6 +666,8 @@ function render() {
   document.querySelectorAll(".tab").forEach((button) => button.classList.toggle("on", button.dataset.tab === tab));
   $("search").hidden = tab !== "kylen";
   $("chips").hidden = tab !== "kylen";
+  $("place-chips").hidden = tab !== "kylen";
+  $("scan-btn").hidden = tab !== "kylen";
   $("page-title").textContent = { kylen: "Kylen", recept: "Recept", vecka: "Veckomeny", inkop: "Inköpslista" }[tab];
   $("add-btn").hidden = tab === "inkop";
   $("add-btn").textContent = { recept: "+ Nytt recept", vecka: "+ Planera måltid" }[tab] || "+ Ny vara";
@@ -676,6 +686,7 @@ document.querySelectorAll(".tab").forEach((button) => {
   button.onclick = () => { tab = button.dataset.tab; render(); window.scrollTo(0, 0); };
 });
 $("search").oninput = (event) => { query = event.target.value; render(); };
+$("scan-btn").onclick = openScanner;
 
 // ---------- Val av recept och inköpslista ----------
 function pruneChecked() {
@@ -725,8 +736,9 @@ async function stockChecked() {
       await persist(existing);
     } else {
       const item = { name: entry.name, qty: n, unit: countLike ? amount.unit.toLowerCase() : "förp",
-        zone: ZONE_FOR_CATEGORY[rows.find((r) => r.key === entry.key).category] || "Övrigt",
-        note: countLike ? "" : entry.amount };
+        place: ZONE_FOR_CATEGORY[rows.find((r) => r.key === entry.key).category] === "Frys" ? "Frys"
+          : ZONE_FOR_CATEGORY[rows.find((r) => r.key === entry.key).category] === "Skafferi" ? "Skafferi" : "Kyl",
+        zone: "Övrigt", note: countLike ? "" : entry.amount };
       items.push(item);
       await persist(item);
       created.push(item);
@@ -740,7 +752,7 @@ async function stockChecked() {
       existing.qty = Math.round((existing.qty + 1) * 100) / 100;
       await persist(existing);
     } else {
-      const item = { name: entry.name, qty: 1, unit: "st", zone: "Övrigt", note: entry.amount };
+      const item = { name: entry.name, qty: 1, unit: "st", place: "Kyl", zone: "Övrigt", note: entry.amount };
       items.push(item);
       await persist(item);
       created.push(item);
@@ -834,13 +846,20 @@ function openEdit(item) {
   $("f-name").value = item ? item.name : "";
   $("f-qty").value = item ? String(item.qty).replace(".", ",") : "1";
   $("f-unit").value = item ? item.unit : "st";
-  $("f-zone").value = item ? item.zone : (zoneOrder().includes(filter) ? filter : "");
+  $("f-place").value = item ? placeOf(item) : placeFilter;
+  $("f-zone").value = item ? zoneOf(item) : (zoneOrder(placeFilter).includes(filter) ? filter : "");
   $("f-note").value = item ? item.note : "";
+  $("f-barcode").value = item && item.barcode ? item.barcode : "";
   $("edit-delete").hidden = !item;
   $("edit-error").hidden = true;
   $("edit-dialog").showModal();
   if (!item) $("f-name").focus();
 }
+
+$("f-place").addEventListener("change", () => {
+  // En hyllplats från en annan förvaring ska inte följa med av misstag.
+  $("f-zone").value = "Övrigt";
+});
 
 function formError(text) {
   $("edit-error").textContent = text;
@@ -859,8 +878,10 @@ $("edit-form").onsubmit = async (event) => {
   const data = {
     name, qty: Math.round(qty * 100) / 100,
     unit: $("f-unit").value.trim().slice(0, 20) || "st",
+    place: $("f-place").value,
     zone: $("f-zone").value.trim().replace(/\s+/g, " ").slice(0, 50) || "Övrigt",
     note: $("f-note").value.trim().slice(0, 200),
+    barcode: $("f-barcode").value.trim().slice(0, 32),
   };
   $("edit-dialog").close();
   if (editing) {
@@ -991,7 +1012,7 @@ function download(filename, type, text) {
 async function exportBackup() {
   const payload = {
     app: "smart-fridge-tablet", version: 2, exportedAt: new Date().toISOString(),
-    items: items.map(({ name, qty, unit, zone, note }) => ({ name, qty, unit, zone, note })),
+    items: items.map(({ name, qty, unit, place, zone, note, barcode }) => ({ name, qty, unit, place: place || placeOf({ zone }), zone: zoneOf({ zone }), note, ...(barcode ? { barcode } : {}) })),
     recipes: recipes.map(({ name, ingredients }) => ({ name, ingredients })),
     links,
   };
@@ -1007,10 +1028,10 @@ function exportCsv() {
     if (/^[=+\-@]/.test(text)) text = `'${text}`; // skydd mot formler i Excel
     return `"${text.replace(/"/g, '""')}"`;
   };
-  const lines = [["Plats", "Vara", "Antal", "Enhet", "Anteckning"].map(cell).join(";")];
-  for (const zone of zoneOrder()) {
-    items.filter((item) => item.zone === zone).sort((a, b) => collator.compare(a.name, b.name)).forEach((item) =>
-      lines.push([item.zone, item.name, fmt(item.qty), item.unit, item.note].map(cell).join(";")));
+  const lines = [["Förvaring", "Hyllplats", "Vara", "Antal", "Enhet", "Anteckning", "Streckkod"].map(cell).join(";")];
+  for (const place of ["Kyl", "Frys", "Skafferi"]) {
+    items.filter((item) => placeOf(item) === place).sort((a, b) => collator.compare(a.name, b.name)).forEach((item) =>
+      lines.push([place, zoneOf(item), item.name, fmt(item.qty), item.unit, item.note, item.barcode || ""].map(cell).join(";")));
   }
   download(`kyl-${today()}.csv`, "text/csv;charset=utf-8", "﻿" + lines.join("\r\n"));
 }
@@ -1028,8 +1049,12 @@ function cleanImported(list) {
       skipped++;
       continue;
     }
+    const legacyZone = text(raw.zone, 50, "Övrigt");
+    const inferredPlace = raw.place === "Kyl" || raw.place === "Frys" || raw.place === "Skafferi"
+      ? raw.place : (legacyZone === "Frys" || legacyZone === "Skafferi" ? legacyZone : "Kyl");
     clean.push({ name, qty: Math.round(qty * 100) / 100, unit: text(raw.unit, 20, "st"),
-      zone: text(raw.zone, 50, "Övrigt"), note: text(raw.note, 200), updatedAt: Date.now() });
+      place: inferredPlace, zone: legacyZone === "Frys" || legacyZone === "Skafferi" ? "Övrigt" : legacyZone,
+      note: text(raw.note, 200), barcode: text(raw.barcode, 32), updatedAt: Date.now() });
   }
   return { clean, skipped };
 }
@@ -1094,6 +1119,7 @@ async function importFile(file) {
     return toast(`Importen misslyckades: ${error.message}`);
   }
   filter = "alla";
+  placeFilter = "Kyl";
   render();
   checkBackup();
   const done = [];
@@ -1291,3 +1317,73 @@ async function startCloud() {
   try { if (navigator.storage && navigator.storage.persist) await navigator.storage.persist(); } catch { /* ignoreras */ }
   if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(() => {});
 })();
+
+// ---------- Streckkodsskanner ----------
+let scannedProduct = null;
+
+async function lookupScannedCode(code) {
+  scannedProduct = null;
+  $("scan-error").hidden = true;
+  $("scan-result").hidden = true;
+  $("scan-code").value = code;
+  $("scan-status").textContent = "Söker efter produkten…";
+  try {
+    const product = await BarcodeScanner.lookup(code);
+    scannedProduct = product;
+    const details = [product.brand, product.quantity].filter(Boolean).join(" · ");
+    $("scan-product").textContent = `${product.name}${details ? `\n${details}` : ""}\nStreckkod: ${product.barcode}`;
+    $("scan-result").hidden = false;
+    $("scan-status").textContent = "Produkten hittades. Kontrollera namnet innan du lägger till den.";
+  } catch (error) {
+    $("scan-error").textContent = error.message;
+    $("scan-error").hidden = false;
+    $("scan-status").textContent = "Du kan prova igen eller lägga till varan manuellt.";
+  }
+}
+
+function openScanner() {
+  scannedProduct = null;
+  $("scan-code").value = "";
+  $("scan-error").hidden = true;
+  $("scan-result").hidden = true;
+  $("scan-status").textContent = "Startar kameran…";
+  $("scan-dialog").showModal();
+  BarcodeScanner.start($("scan-video"), lookupScannedCode, (message) => {
+    $("scan-status").textContent = message;
+  });
+}
+
+$("scan-lookup").onclick = () => lookupScannedCode($("scan-code").value);
+$("scan-code").addEventListener("keydown", (event) => {
+  if (event.key === "Enter") { event.preventDefault(); lookupScannedCode($("scan-code").value); }
+});
+$("scan-add").onclick = () => {
+  if (!scannedProduct) return;
+  const product = scannedProduct;
+  BarcodeScanner.stop();
+  $("scan-dialog").close();
+  const existing = items.find((item) => item.barcode === product.barcode);
+  if (existing) {
+    changeQty(existing, 1);
+    return;
+  }
+  openEdit(null);
+  $("f-name").value = product.name;
+  $("f-place").value = placeFilter;
+  $("f-zone").value = "Övrigt";
+  $("f-barcode").value = product.barcode;
+  $("f-note").value = [product.brand, product.quantity].filter(Boolean).join(" · ");
+  $("f-qty").value = "1";
+  $("f-unit").value = "st";
+};
+$("scan-manual").onclick = () => {
+  const code = $("scan-code").value.trim();
+  BarcodeScanner.stop();
+  $("scan-dialog").close();
+  openEdit(null);
+  $("f-place").value = placeFilter;
+  $("f-zone").value = "Övrigt";
+  $("f-barcode").value = /^\d{8,14}$/.test(code) ? code : "";
+};
+$("scan-close").onclick = () => { BarcodeScanner.stop(); $("scan-dialog").close(); };
+$("scan-dialog").addEventListener("cancel", () => BarcodeScanner.stop());

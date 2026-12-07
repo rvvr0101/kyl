@@ -25,8 +25,10 @@ Alternativ GitHub Pages:
 
 ## Använda
 - **+ / −** ändrar antal. Det går att ångra i sex sekunder.
-- Tryck på en varas namn för att ändra namn, antal, plats eller anteckning, eller ta bort den.
+- Välj **Kyl**, **Frys** eller **Skafferi** högst upp. Varorna kan dessutom sorteras på hyllplats/zon.
+- Tryck på en varas namn för att ändra namn, antal, förvaringsplats, hyllplats eller anteckning, eller ta bort den.
 - **+ Ny vara** lägger till. Ett antal på 0 visas som "Slut" och hamnar under filtret Slut.
+- **Skanna** öppnar kameraskannern. Skanna en matstreckkod eller skriv in koden manuellt. Produktnamn hämtas från Open Food Facts när det finns där; kontrollera uppgifterna och välj förvaringsplats/hyllplats innan du sparar.
 - Menyn: säkerhetskopia, Excel-export (CSV), import och "Håll skärmen tänd".
 
 ## Recept och inköpslista
@@ -53,7 +55,7 @@ Alternativ GitHub Pages:
 - Skriv en vara överst under **Inköpslista**. Valfri mängd: `Mjölk | 2 l`.
 - Varor som är slut i kylen har en 🛒-knapp som lägger dem på listan.
 - **Lägg avbockade i kylen** flyttar både receptvaror och egna varor till kylen (egna varor som 1 st på plats Övrigt, eller +1 om varan redan finns).
-- Veckomeny och egna varor synkas via Firebase som övrigt, men finns ännu **inte med i JSON-säkerhetskopian**.
+- Veckomeny och egna varor synkas via Firebase som övrigt. JSON-säkerhetskopian innehåller ännu inte veckomeny och egna varor.
 
 ## Tester
 Logiken (matchning, mängder, veckodatum) ligger i `logic.js` och testas med `node --test tests/*.test.js`.
@@ -61,7 +63,8 @@ Logiken (matchning, mängder, veckodatum) ligger i `logic.js` och testas med `no
 ## Importfiler
 - `fridge-seed.json`: varor, recept och kopplingar. Ersätter det som finns.
 - `recipes-seed.json`: bara recept och kopplingar. Använd den om du redan ändrat antal i appen, så rörs inga varor.
-- Frys och skafferi: lägg varorna med plats Frys eller Skafferi, så börjar ingredienser som Kycklingfilé matchas.
+- Äldre data: varor som tidigare hade zonen `Frys` eller `Skafferi` visas automatiskt under motsvarande förvaringsplats. De behöver inte läggas in igen.
+- Streckkod: kameraskanning kräver en webbläsare med `BarcodeDetector`, kameraåtkomst och HTTPS. Om kameraskanning inte stöds kan streckkoden skrivas manuellt. Produktuppslagningen kräver internet och använder Open Food Facts; databasen innehåller inte alla produkter.
 
 ## Viktigt
 - Datan finns bara på surfplattan. Spara en säkerhetskopia (JSON) ibland, appen påminner efter 14 dagar.

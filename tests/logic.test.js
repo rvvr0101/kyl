@@ -53,3 +53,13 @@ test("veckohjälpare: måndag först, veckonummer", () => {
   assert.equal(L.isoDate(L.parseIso("2026-12-06")), "2026-12-06");
   assert.equal(L.isoDate(L.addDays(L.parseIso("2026-12-31"), 1)), "2027-01-01");
 });
+
+
+test("förvaringsplatser läser gamla zoner utan att ändra dem", () => {
+  assert.equal(L.storagePlace({ zone: "Frys" }), "Frys");
+  assert.equal(L.storagePlace({ zone: "Skafferi" }), "Skafferi");
+  assert.equal(L.storagePlace({ zone: "Dörr" }), "Kyl");
+  assert.equal(L.storagePlace({ place: "Frys", zone: "Övrigt" }), "Frys");
+  assert.equal(L.storageZone({ zone: "Frys" }), "Övrigt");
+  assert.equal(L.storageZone({ zone: "Dörr" }), "Dörr");
+});

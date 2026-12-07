@@ -67,6 +67,19 @@ const Logic = (() => {
     return [...new Set(amounts)].join(" + ");
   }
 
+  // Förvaringsplats: läs gamla poster utan att kräva en datamigrering i Firebase.
+  function storagePlace(item) {
+    if (["Kyl", "Frys", "Skafferi"].includes(item && item.place)) return item.place;
+    if (item && item.zone === "Frys") return "Frys";
+    if (item && item.zone === "Skafferi") return "Skafferi";
+    return "Kyl";
+  }
+
+  function storageZone(item) {
+    return item && (item.zone === "Frys" || item.zone === "Skafferi")
+      ? "Övrigt" : ((item && item.zone) || "Övrigt");
+  }
+
   // ---------- Datum (lokal tid, veckan börjar på måndag) ----------
   const pad = (n) => String(n).padStart(2, "0");
   const isoDate = (date) => `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
@@ -88,7 +101,7 @@ const Logic = (() => {
   }
 
   return { fmt, keyOf, stem, tokens, signature, autoMatch, matchedNames, resolve, recipeReadiness,
-    parseAmount, combineAmounts, isoDate, parseIso, addDays, startOfWeek, weekDays, isoWeek };
+    parseAmount, combineAmounts, storagePlace, storageZone, isoDate, parseIso, addDays, startOfWeek, weekDays, isoWeek };
 })();
 
 if (typeof module !== "undefined") module.exports = Logic;

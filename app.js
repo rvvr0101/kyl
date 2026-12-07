@@ -1302,6 +1302,7 @@ function updateSync() {
     if (!navigator.onLine) text = "☁ offline" + (cloudStatus.pending ? ", väntar på att skicka" : "");
     else if (cloudStatus.pending && cloudStatus.fromCache) text = "☁ väntar på anslutning, ändringarna är sparade";
     else if (cloudStatus.pending) text = "☁ skickar…";
+    else if (cloudStatus.serverError) text = `☁ molnfel (${cloudStatus.serverError.code})`;
     else if (cloudStatus.fromCache) text = "☁ väntar på molnet";
     else text = "☁ synkad";
   }

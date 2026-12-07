@@ -52,6 +52,7 @@ async function createCloud(config, hooks) {
   let emptyReported = false;
   let serverReachable = false;
   let serverProbeRunning = false;
+  let serverError = null;
   let sessionGeneration = 0;
 
   // Skrivningar bekräftas först när servern svarat, så appen väntar aldrig på dem (fungerar offline).
@@ -70,7 +71,7 @@ async function createCloud(config, hooks) {
     // Snapshotar kan först komma från IndexedDB. Bekräfta serverkontakt separat
     // så att en återställd inloggningssession inte lämnar statusen i "ansluter".
     const primaryFromCache = !serverReachable || !primaryReady;
-    hooks.onStatus({ pending: sources.some((s) => s.pending), fromCache: primaryFromCache, serverReachable });
+    hooks.onStatus({ pending: sources.some((s) => s.pending), fromCache: primaryFromCache, serverReachable, serverError });
     if (!emptyReported && status.items && status.recipes && !status.items.fromCache && !status.recipes.fromCache
         && !cache.items.length && !cache.recipes.length) {
       emptyReported = true;
@@ -82,10 +83,15 @@ async function createCloud(config, hooks) {
     return fs.onSnapshot(ref, { includeMetadataChanges: true }, (snap) => {
       apply(snap);
       status[name] = { pending: snap.metadata.hasPendingWrites, fromCache: snap.metadata.fromCache };
-      if ((name === "items" || name === "recipes") && !snap.metadata.fromCache) serverReachable = true;
+      if ((name === "items" || name === "recipes") && !snap.metadata.fromCache) {
+        serverReachable = true;
+        serverError = null;
+      }
       publish();
     }, (error) => {
       status[name] = { pending: false, fromCache: true, error: true };
+      serverError = { code: error?.code || "unknown", message: error?.message || String(error), source: name };
+      console.error("[Smart Fridge] Firestore listener failed", serverError);
       publish();
       hooks.onError(friendlyError(error));
     });
@@ -106,15 +112,15 @@ async function createCloud(config, hooks) {
       ]);
       if (generation === sessionGeneration) {
         serverReachable = true;
+        serverError = null;
         publish();
       }
     } catch (error) {
       if (generation === sessionGeneration) {
         serverReachable = false;
+        serverError = { code: error?.code || "unknown", message: error?.message || String(error), source: "server-probe" };
+        console.error("[Smart Fridge] Server connectivity check failed", serverError);
         publish();
-      }
-      const code = error && error.code;
-      if (code && !["unavailable", "deadline-exceeded", "cancelled"].includes(code)) {
         hooks.onError(friendlyError(error));
       }
     } finally {
@@ -163,6 +169,7 @@ async function createCloud(config, hooks) {
     Object.assign(cache, { items: [], recipes: [], links: {}, selected: [], checked: [], meals: [], shopping: [] });
     emptyReported = false;
     serverReachable = false;
+    serverError = null;
   }
 
   function commitInChunks(operations) {
